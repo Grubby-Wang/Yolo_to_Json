@@ -3,9 +3,20 @@
 > 每条都附证据；标注 **已实测** 的结论可以直接采信，标注 **待验证** 的需要动手确认。
 > 行号对应 `master_cr` 的 `d388649`。优先级：P0 影响可用性/会崩 → P1 结构债（影响后续开发速度）→ P2 性能 → P3 细节。
 
+## 状态总览
+
+| 阶段 | 内容 | 状态 |
+|---|---|---|
+| 1 | P0-1 / P0-2 / P0-3 + P1-1 测试骨架（另发现并修复 P0-4） | ✅ 已完成 |
+| 2 | P2-1 位图缓存 + overlay 分层重绘 | 待开始 |
+| 3 | P1-2/3/4/6/7 小重构 + P2-2 列表增量刷新 | 待开始 |
+| 4 | 新功能（需确认优先级） | 待定 |
+
+阶段 1 完成后 `python -m pytest` 为 **53 通过 / 1 跳过**（跳过项为无显示环境时的 GUI 用例）。
+
 ## 一、P0 已确认缺陷（3 条，均可复现）
 
-### P0-1 中文界面下转换完成后抛 KeyError，收尾流程被中断
+### P0-1 ✅ 中文界面下转换完成后抛 KeyError，收尾流程被中断
 - **证据**：`main.py:692` 调用 `lang.tr('log_complete', success=…, failed=…, skipped=…)`，
   而 `lang.py:151` 的中文串含 `{total}` 占位符，调用未传 `total`。
   实测：`lang.tr('log_complete', success=1, failed=0, skipped=0)` → `KeyError: 'total'`（仅中文；英文串无 `{total}`，故英文界面不触发）。
@@ -20,7 +31,7 @@
 - **验收**：中文界面跑一次批量转换，日志出现「转换完成。成功 N，失败 0，跳过 0（共 M）。」，
   且转换后 `config.ini` 的 mtime 更新；补一条断言 `total` 必传的单测。
 
-### P0-2 旧版 `config.ini`（GBK 编码）会导致程序启动即崩
+### P0-2 ✅ 旧版 `config.ini`（GBK 编码）会导致程序启动即崩
 - **证据**：`settings_manager.py:33` 直接 `self._cfg.read(ini_path, encoding='utf-8')`，无异常处理。
   实测：写一个 GBK 编码的 `config.ini` 后构造 `SettingsManager()` →
   `UnicodeDecodeError: 'utf-8' codec can't decode byte 0xb8`。
@@ -31,7 +42,7 @@
   `config.ini.bak_<时间戳>`，再用 UTF-8 重写一次，之后正常启动。
 - **验收**：分别用 GBK / UTF-8-BOM / 正常 UTF-8 三种 `config.ini` 启动程序，均能进入主窗口，且中文类别名不乱码。**建议同时补单测**（纯逻辑，不需要 GUI）。
 
-### P0-3 切换语言时，已打开的工具窗口不刷新
+### P0-3 ✅ 切换语言时，已打开的工具窗口不刷新
 - **证据**：`main._apply_language`（`main.py:563`）只刷新主窗口的 5 个面板；
   `cropper_window.py` / `annotator_window.py` 中检索 `_refresh_texts`/`_apply_language` = **0 处**。
 - **后果**：开着裁切/标注窗口时切中英文，主窗口变了、工具窗口仍是旧语言，直到关掉重开。
@@ -39,9 +50,19 @@
   由 `main._apply_language` 在窗口存在时调用；同时重置那两个「本地化文本 ↔ 内部 key」的筛选下拉框取值。
 - **验收**：打开标注窗口 → 切英文 → 按钮/面板标题/筛选下拉框全部变英文，且筛选逻辑仍按内部 key 生效。
 
+### P0-4 ✅ 打开空文件夹直接崩溃（阶段 1 写测试时才暴露）
+- **证据**：`viewer_base.set_files([])`（`viewer_base.py:78`）调用 `self._clear_image()`，
+  而该方法在整个仓库中**不存在**（`grep _clear_image` 只有这一处调用）。
+  裁切/标注窗口的「打开文件夹」最终都会走到 `load_folder → set_files`，
+  因此**选中一个没有图片的文件夹就抛 `AttributeError`**，Tk 回调吞掉异常后界面表现为"点了没反应"。
+- **修复**：在 `ImageViewerBase` 中补上 `_clear_image()`（清空 PIL 对象、缩放状态、overlay 并重绘空画布），
+  并让 `remove_path()` 删掉最后一张图时复用它（原先那里是一段重复的清理代码）。
+- **回归**：`tests/test_gui.py::test_opening_empty_folder_does_not_crash`、
+  `::test_removing_last_image_clears_viewer`。
+
 ## 二、P1 结构债务（影响下一步开发效率）
 
-### P1-1 仓库内 0 个自动化测试 —— 建议第一件事就补
+### P1-1 ✅ 仓库内 0 个自动化测试 —— 阶段 1 已补
 上一轮（zcode）的验证全靠临时目录脚本，不落库，所以每次改动都要手工回归三个窗口。
 核心层（`yolo_to_json` / `yolo_annotation` / `image_cropper` / `settings_manager`）**不依赖 tkinter**，
 天然可测；GUI 层可用「隐藏窗口构造 + 销毁」做冒烟（我已验证该手法可行）。
@@ -149,8 +170,8 @@
 
 | 阶段 | 内容 | 产出 | 风险 |
 |---|---|---|---|
-| **1. 稳住**（1 次会话） | P0-1 / P0-2 / P0-3 + P1-1 测试骨架 | 3 个可复现缺陷关闭，`pytest` 首次全绿 | 低，改动集中在 `lang/main/settings_manager` |
-| **2. 提速**（1 次会话） | P2-1 位图缓存 + overlay-only 重绘 | 大图拖框流畅，可量化对比 | 中，需回归三个窗口的缩放/平移/拖拽 |
+| **1. 稳住** ✅ | P0-1 / P0-2 / P0-3 / P0-4 + P1-1 测试骨架 | 4 个可复现缺陷关闭，`pytest` 53 通过 | 已完成 |
+| **2. 提速** | P2-1 位图缓存 + overlay-only 重绘 | 大图拖框流畅，可量化对比 | 中，需回归三个窗口的缩放/平移/拖拽 |
 | **3. 还债** | P1-2/3/4/6/7 小重构 + P2-2 列表增量刷新 | 新增格式/菜单/快捷键只改一处 | 中，纯结构调整，行为不变 |
 | **4. 加功能** | 待定（见下） | — | — |
 

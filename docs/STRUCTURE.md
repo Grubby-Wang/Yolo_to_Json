@@ -17,31 +17,34 @@ tkinter 桌面工具，把 YOLO 检测标注（`class_id cx cy w h`，归一化�
 | PyInstaller | 6.20.0 |
 | GUI | tkinter + ttk（`clam` 主题） |
 | 分支 | `master_cr`（与 `origin/master_cr` 同步），另有 `main` |
-| 代码量 | 12 个模块，共 4260 行 |
-| 自动化测试 | **0 个**（仓库内不存在测试文件） |
+| 代码量 | 12 个模块，共 4411 行；测试 5 个文件 615 行 |
+| 自动化测试 | 54 个用例（`tests/`，pytest），见 README「运行测试」 |
 
 ## 2. 目录结构
 
 ```
 Yolo_to_json/
-├── main.py                 821 行  主窗口 + 应用装配 + 转换生命周期
+├── main.py                 826 行  主窗口 + 应用装配 + 转换生命周期
 ├── converter_worker.py     148 行  后台转换线程（queue → 主线程回调）
 ├── yolo_to_json.py         240 行  转换核心逻辑（无 GUI 依赖）
-├── settings_manager.py     233 行  config.ini 持久化（configparser）
-├── lang.py                 292 行  i18n：180 条中英文案 + tr()
+├── settings_manager.py     292 行  config.ini 持久化（含旧编码迁移）
+├── lang.py                 307 行  i18n：180 条中英文案 + tr()
 ├── class_manager.py        300 行  类别映射表格组件（主窗口/标注器共用）
-├── viewer_base.py          286 行  图像浏览基类（缩放/导航/坐标换算）
-├── cropper_window.py       599 行  裁切工具窗口
+├── viewer_base.py          294 行  图像浏览基类（缩放/导航/坐标换算）
+├── cropper_window.py       624 行  裁切工具窗口
 ├── image_cropper.py        157 行  裁切核心逻辑 + Region 归一化矩形
-├── annotator_window.py    1028 行  标注工具窗口（框编辑/撤销/列表/筛选/删除）
+├── annotator_window.py    1067 行  标注工具窗口（框编辑/撤销/列表/筛选/删除）
 ├── yolo_annotation.py      114 行  YOLO txt 读写 + classes.txt
 ├── ui_theme.py              42 行  颜色/字体/调色板常量
+├── tests/                  615 行  pytest：核心逻辑 / 配置 / i18n / GUI
 ├── build.spec                     PyInstaller 配置（hiddenimports 手写清单）
 ├── version_info.txt               Windows 版本资源（1.3.3.0）
 ├── requirements.txt               Pillow, pyinstaller
+├── requirements-dev.txt           测试依赖（-r requirements.txt + pytest）
+├── pytest.ini                     testpaths = tests
 ├── config.ini                     运行期生成的用户配置（.gitignore，未入库）
 ├── icon/                           main_label.ico / main_label.png（打包用）
-├── docs/                           本次新增：结构说明与优化清单
+├── docs/                           项目结构说明、优化清单、历史计划
 ├── .vscode/                        launch.json（4 种调试）、settings.json
 ├── build/                          37 MB PyInstaller 中间产物（.gitignore）
 ├── dist/                           YoloToJson.exe（.gitignore）
@@ -149,29 +152,33 @@ _open_folder (annotator:666)
 
 ## 8. 既有约定
 
-- 源文件 UTF-8；`config.ini` 以 UTF-8 读写（`settings_manager:33/38`）。
+- 源文件 UTF-8；`config.ini` 以 UTF-8 读写，读取时依次尝试 `utf-8-sig → gbk`，
+  旧编码文件会自动备份（`config.ini.bak_<时间戳>_<原因>`）并迁移为 UTF-8（`settings_manager._read_config_text`）。
 - YOLO txt 写入 6 位小数；读取时对 `[0,1]` 越界值做钳制，非法行静默跳过。
-- i18n：所有用户可见文案走 `lang.tr(key)`；`tr()` 缺键时**静默返回键名本身**（不报错）。
+- i18n：所有用户可见文案走 `lang.tr(key)`；`tr()` 对缺键/占位符不匹配**只警告不抛异常**
+  （缺键返回键名，缺参数返回原始模板），以免一个措辞问题中断界面回调。
+- 窗口内新增带文案的控件请用 `_bind_text(widget, key)` 登记，语言切换时由 `_refresh_texts()` 统一重译。
 - 颜色/字体统一在 `ui_theme.py`（个别窗口仍写死颜色，见优化清单）。
 - 代码注释与文档使用英文，README/界面文案中文优先。
 
-## 9. 验证基线（接管时的实测结论）
+## 9. 验证基线
 
 在本机实测通过的项目，可作为后续改动的回归基线：
 
-1. `python -m compileall` 全部 12 模块 → 无语法错误。
-2. 隐藏窗口构造真实 GUI：主窗口 / 裁切窗口 / 标注窗口全部创建成功并能干净销毁
+1. `python -m pytest`（`tests/`）→ 54 个用例，桌面会话下全通过；无显示环境时 GUI 用例自动跳过。
+2. `python -m compileall` 全部 12 模块 → 无语法错误。
+3. 隐藏窗口构造真实 GUI：主窗口 / 裁切窗口 / 标注窗口全部创建成功并能干净销毁
    （标题分别为 `YoloToJson — … v1.3.3.0`、`图像裁切工具 — YoloToJson`、`YOLO 标注工具 — YoloToJson`）。
-3. 转换链路端到端：640×480 图 + 2 行 txt → JSON 两框，坐标 `[[224,144],[416,144],[416,336],[224,336]]` 正确。
-4. 标注读写往返：`parse_yolo_txt → write_yolo_txt` 数值一致（仅格式化位数差异）。
-5. 裁切链路：归一化 `(0.1,0.1,0.5,0.5)` → 320×240 输出正确。
-6. 疑似「PIL 占用图像文件导致 Shift+D 删除失败」**已排除**：jpg/png/bmp/tif 在图像对象存活时 `shutil.move` 均成功，不存在文件锁。
+4. 转换链路端到端：640×480 图 + 2 行 txt → JSON 两框，坐标 `[[224,144],[416,144],[416,336],[224,336]]` 正确。
+5. 标注读写往返：`parse_yolo_txt → write_yolo_txt` 数值一致（仅格式化位数差异）。
+6. 裁切链路：归一化 `(0.1,0.1,0.5,0.5)` → 320×240 输出正确。
+7. 疑似「PIL 占用图像文件导致 Shift+D 删除失败」**已排除**：jpg/png/bmp/tif 在图像对象存活时 `shutil.move` 均成功，不存在文件锁。
+8. 旧版 GBK `config.ini` 不再导致启动崩溃：临时目录实测可正常启动、取值正确并自动迁移为 UTF-8。
 
 ## 10. 已知结构问题（详见 `docs/OPTIMIZATION_BACKLOG.md`）
 
-- 无任何自动化测试，上一轮验证靠临时脚本，未入库。
 - 图像扩展名清单在 3 处各自硬编码（`yolo_to_json:16`、`viewer_base:82`、`image_cropper:149`）。
 - 菜单构建代码两份（`main:523` `_setup_menu` 与 `main:563` `_apply_language`）。
 - 模态对话框样板在 5 处重复（`transient`/`grab_set`/`resizable`）。
 - `annotator_window._build_ui` 115 行、`main._finish_conversion` 60 行，UI 与逻辑混杂。
-- 打开的工具窗口不响应语言切换（两个窗口都没有 `_refresh_texts`）。
+- 拖动框时每帧重建整张显示位图（`viewer_base._render`），4000×3000 图实测 57.7 ms/帧。

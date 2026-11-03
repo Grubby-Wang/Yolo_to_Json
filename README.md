@@ -171,6 +171,14 @@ Yolo_to_json/
 ├── build.spec              # PyInstaller 打包配置 (含版本信息)
 ├── version_info.txt        # Windows VSVersionInfo (1.3.3.0)
 ├── requirements.txt        # Python 依赖 (Pillow, pyinstaller)
+├── requirements-dev.txt    # 测试依赖 (-r requirements.txt + pytest)
+├── pytest.ini              # pytest 配置 (testpaths=tests)
+├── tests/                  # 自动化测试 (核心逻辑 + GUI 冒烟 + i18n 校验)
+│   ├── conftest.py         # 夹具：隔离 config.ini、隐藏窗口
+│   ├── test_core.py        # 转换/裁切/标注读写
+│   ├── test_settings.py    # config.ini 编码兼容与默认值
+│   ├── test_i18n.py        # 中英文案完整性与占位符一致性
+│   └── test_gui.py         # 三窗口构造、语言切换、转换收尾
 ├── icon/                   # 打包资源 (main_label.ico / main_label.png)
 ├── docs/                   # 项目文档
 │   ├── STRUCTURE.md        # 项目结构、数据流、编码约定
@@ -197,6 +205,24 @@ python -m PyInstaller build.spec --noconfirm
 VS Code 打开项目文件夹，按 `F5` 选择 **Launch YoloToJson (main.py)** 启动调试。
 
 调试配置文件：`.vscode/launch.json`，已预配 `cwd` 和 Python 解释器路径。
+
+## 运行测试
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest
+```
+
+覆盖范围：
+
+| 测试文件 | 覆盖内容 |
+|---|---|
+| `tests/test_core.py` | YOLO txt 解析/写入与往返、越界钳制、LabelMe 转换、`Region` 归一化坐标、裁切与批量裁切 |
+| `tests/test_settings.py` | `config.ini` 读写、GBK/UTF-8-BOM 旧文件迁移、冲突策略归一化 |
+| `tests/test_i18n.py` | 每条文案中英齐全、占位符一致、`lang.tr` 对缺键/缺参数不抛异常 |
+| `tests/test_gui.py` | 三个窗口可构造、语言切换就地刷新、转换收尾流程、空目录不崩溃 |
+
+GUI 测试会创建真实窗口并立即隐藏，需要桌面会话；无显示环境时会自动跳过。测试数据写入 `.pytest_work/`，运行结束自动清理。
 
 ## 技术架构
 

@@ -77,6 +77,18 @@ class ImageViewerBase(ttk.Frame):
         else:
             self._clear_image()
 
+    def _clear_image(self):
+        """Drop the current image and show the empty-canvas hint.
+
+        Called for an empty folder and for removing the last image; without
+        this `set_files([])` used to raise AttributeError.
+        """
+        self._index = -1
+        self._pil = None
+        self._user_scale = None
+        self.clear_overlay()
+        self._render()
+
     def load_folder(self, folder, extensions=None):
         if extensions is None:
             extensions = ['.jpg', '.jpeg', '.png', '.bmp', '.tiff', '.tif']
@@ -144,11 +156,7 @@ class ImageViewerBase(ttk.Frame):
             return self._index
         self._files.pop(idx)
         if not self._files:
-            self._index = -1
-            self._pil = None
-            self._user_scale = None
-            self.clear_overlay()
-            self._render()
+            self._clear_image()
             if self.on_image_changed:
                 self.on_image_changed(-1, None)
             return None

@@ -30,9 +30,10 @@ def test_finish_conversion_succeeds_in_chinese(tk_app):
     app._last_result = {"total": 2, "success": 2, "failed": 0, "skipped": 0,
                         "canceled": False, "errors": []}
 
-    before = os.stat(app._settings._path).st_mtime_ns
+    path = app._settings._path
+    before = os.stat(path).st_mtime_ns if os.path.exists(path) else None
     app._finish_conversion()                 # must not raise
-    after = os.stat(app._settings._path).st_mtime_ns
+    after = os.stat(path).st_mtime_ns
 
     assert app._worker is None
     assert after != before, "_save_settings() was skipped"
@@ -92,6 +93,39 @@ def test_annotator_image_panel_title_tracks_counts(tk_app, tmp_path):
     annot._viewer.set_files([])
     annot._refresh_img_list()
     assert "0/0" in annot._img_panel["text"]
+
+
+def test_opening_empty_folder_does_not_crash(tk_app, tmp_path):
+    """Regression: set_files([]) called a _clear_image() that did not exist."""
+    app = tk_app
+    crop, annot = _open_tools(app)
+    empty = tmp_path / "empty"
+    empty.mkdir()
+
+    annot._viewer.load_folder(str(empty))
+    app.root.update()
+
+    assert annot._viewer.count == 0
+    assert annot._viewer.current_path is None
+    annot._refresh_img_list()
+    assert "0/0" in annot._img_panel["text"]
+
+
+def test_removing_last_image_clears_viewer(tk_app, tmp_path):
+    from PIL import Image
+
+    app = tk_app
+    crop, annot = _open_tools(app)
+    png = tmp_path / "one.png"
+    Image.new("RGB", (8, 8)).save(png)
+
+    annot._viewer.set_files([str(png)])
+    app.root.update()
+    assert annot._viewer.count == 1
+
+    assert annot._viewer.remove_path(str(png)) is None
+    assert annot._viewer.count == 0
+    assert annot._viewer.current_path is None
 
 
 @pytest.mark.parametrize("code,expected", [("zh", "标注列表"), ("en", "Box List")])
