@@ -8,7 +8,9 @@ with optional auto-save on navigation.
 """
 
 import os
+import queue
 import shutil
+import threading
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
@@ -23,6 +25,7 @@ from image_cropper import Region
 
 HANDLE = 6          # half-size of resize handles, canvas px
 MIN_BOX_PX = 3      # minimum box size, image px
+SCAN_CHUNK = 200    # label files parsed between UI updates while scanning
 
 
 def _copy_boxes(boxes):
@@ -66,7 +69,7 @@ class AnnotatorViewer(ImageViewerBase):
         self._undo_stack.clear()
         self._redo_stack.clear()
         self._cancel_gesture()
-        self._render()
+        self._render_overlay_only()
         self._notify_selection()
 
     def get_boxes(self):
@@ -78,7 +81,7 @@ class AnnotatorViewer(ImageViewerBase):
         self._redo_stack.append(_copy_boxes(self.boxes))
         self.boxes = self._undo_stack.pop()
         self.selected = None
-        self._render()
+        self._render_overlay_only()
         self._notify_change()
         self._notify_selection()
 
@@ -88,7 +91,7 @@ class AnnotatorViewer(ImageViewerBase):
         self._undo_stack.append(_copy_boxes(self.boxes))
         self.boxes = self._redo_stack.pop()
         self.selected = None
-        self._render()
+        self._render_overlay_only()
         self._notify_change()
         self._notify_selection()
 
@@ -136,10 +139,10 @@ class AnnotatorViewer(ImageViewerBase):
             if len(self._undo_stack) > 100:
                 self._undo_stack.pop(0)
             self._redo_stack.clear()
-            self._render()
+            self._render_overlay_only()
             self._notify_change()
         else:
-            self._render()
+            self._render_overlay_only()
 
     def _cancel_gesture(self):
         self._mode = None
@@ -224,7 +227,7 @@ class AnnotatorViewer(ImageViewerBase):
             iw, ih = self.image_size()
             self._move_orig = self.boxes[b].to_pixels(iw, ih)
             self._begin_gesture()
-            self._render()
+            self._render_overlay_only()
             self._notify_selection()
             return
         self._mode = 'draw'
@@ -256,7 +259,7 @@ class AnnotatorViewer(ImageViewerBase):
                 self.boxes[self._drag_idx].label)
         elif self._mode == 'resize':
             self._resize_to(ix, iy)
-        self._render()
+        self._render_overlay_only()
 
     def _resize_to(self, ix, iy):
         iw, ih = self.image_size()
@@ -301,7 +304,7 @@ class AnnotatorViewer(ImageViewerBase):
                 self._cancel_gesture()
                 if orig is not None:
                     self.boxes = orig
-                    self._render()
+                    self._render_overlay_only()
         elif self._mode == 'move':
             self._commit_gesture()
         elif self._mode == 'resize':
@@ -317,7 +320,7 @@ class AnnotatorViewer(ImageViewerBase):
         if idx is None:
             return
         self.selected = idx
-        self._render()
+        self._render_overlay_only()
         self._notify_selection()
 
         menu = tk.Menu(self, tearoff=0)
@@ -428,6 +431,12 @@ class AnnotatorWindow(tk.Toplevel):
         self._current_class = 0  # restored from settings once classes load
         # path → parsed boxes (saved state); drives ✓ marks, filters, jumps
         self._annot_cache = {}
+        # Background label scan: parsing every .txt on the UI thread stalls
+        # large folders, so it runs in a worker and reports through a queue.
+        self._scan_queue = queue.Queue()
+        self._scan_token = 0
+        self._scanning = False
+        self._syncing_list = False      # programmatic tree selection in progress
         self._filter_state_key = 'all'      # all | annotated | unannotated
         self._filter_label_key = 'all'      # all | class-id string
         self._filter_state_keys = ['all', 'annotated', 'unannotated']
@@ -492,8 +501,20 @@ class AnnotatorWindow(tk.Toplevel):
         self._cmb_class.bind("<<ComboboxSelected>>", self._on_class_selected)
         self._bind_text(ttk.Button(bar2, command=self._edit_classes),
                         'annot_edit_classes').pack(side=tk.LEFT, padx=2)
-        self._bind_text(ttk.Label(bar2, foreground="#6B7280"), 'annot_hint').pack(
-            side=tk.LEFT, padx=10)
+
+        # Row 3: every shortcut, split into a keyboard line and a mouse line
+        # so a long Chinese sentence does not wrap into an orphan fragment.
+        bar3 = ttk.Frame(self)
+        bar3.pack(fill=tk.X, padx=8, pady=(0, 2))
+        self._lbl_shortcuts = self._bind_text(
+            ttk.Label(bar3, foreground="#6B7280", justify=tk.LEFT),
+            'annot_shortcuts_keys')
+        self._lbl_shortcuts.pack(fill=tk.X, anchor=tk.W)
+        self._lbl_shortcuts_mouse = self._bind_text(
+            ttk.Label(bar3, foreground="#6B7280", justify=tk.LEFT),
+            'annot_shortcuts_mouse')
+        self._lbl_shortcuts_mouse.pack(fill=tk.X, anchor=tk.W)
+        self.bind("<Configure>", self._on_window_configure)
 
         # Viewer + box list
         body = ttk.Frame(self)
@@ -567,6 +588,15 @@ class AnnotatorWindow(tk.Toplevel):
         self._i18n.append((widget, key))
         widget.configure(text=lang.tr(key))
         return widget
+
+    def _on_window_configure(self, event):
+        """Keep both shortcut lines inside the window when it gets narrow."""
+        if event.widget is not self:
+            return
+        width = max(400, event.width - 40)
+        for label in getattr(self, "_lbl_shortcuts", None), getattr(self, "_lbl_shortcuts_mouse", None):
+            if label is not None:
+                label.configure(wraplength=width)
 
     def _refresh_texts(self):
         """Re-apply every localized string after lang.set_language()."""
@@ -716,9 +746,14 @@ class AnnotatorWindow(tk.Toplevel):
             mapping = self._settings.class_names
             self._set_class_names([mapping[str(i)] for i in sorted(
                 (int(k) for k in mapping if str(k).isdigit()))] or [])
-        self._annot_cache.clear()        # drop previous folder's saved states
+        self._annot_cache.clear()
         self._folder = path
-        self._viewer.load_folder(path)
+        self._viewer.load_folder(path)      # re-lists the folder every time
+        # Scan first, then build the rows: _passes_filter() then leaves the
+        # list unfiltered until the scan finishes, so opening a big folder
+        # never parses label files on the UI thread.
+        self._start_annotation_scan()
+        self._refresh_img_list()
         if not self._viewer.count:
             messagebox.showwarning(lang.tr('annot_tool'),
                                    lang.tr('log_no_txt', path=path), parent=self)
@@ -755,24 +790,35 @@ class AnnotatorWindow(tk.Toplevel):
         self._nav_in_filter(+1)
 
     def _nav_in_filter(self, step):
-        """Prev/next inside the filtered image set (wraps around)."""
+        """Prev/next inside the filtered image set — stops at both ends.
+
+        Wrapping made "next" jump from the last image back to the first, which
+        reads as an endless loop; the edges now just report that they are the
+        edges.
+        """
         paths = self._filtered_paths()
         if not paths or not self._viewer.current_path:
             return
         cur = self._viewer.current_path
         if cur in paths:
             i = paths.index(cur)
-            target = paths[(i + step) % len(paths)]
+            j = i + step
+            if not (0 <= j < len(paths)):
+                self._status_var.set(lang.tr('annot_edge_next' if step > 0 else 'annot_edge_prev'))
+                return
+            target = paths[j]
         else:
             # current image is filtered out: step to its neighbor in full order
             full = self._viewer.files
             ci = full.index(cur)
             if step > 0:
-                target = next((p for p in paths if full.index(p) > ci), None) \
-                    or paths[0]
+                target = next((p for p in paths if full.index(p) > ci), None)
             else:
                 before = [p for p in paths if full.index(p) < ci]
-                target = before[-1] if before else paths[-1]
+                target = before[-1] if before else None
+            if target is None:
+                self._status_var.set(lang.tr('annot_edge_next' if step > 0 else 'annot_edge_prev'))
+                return
         if target != cur and self._check_dirty_before_nav():
             self._viewer.goto_index(self._viewer.files.index(target))
 
@@ -796,11 +842,19 @@ class AnnotatorWindow(tk.Toplevel):
     # ── Annotation-state cache / filters / image list ──
 
     def _annot_for(self, path):
-        if path not in self._annot_cache:
-            self._annot_cache[path] = parse_yolo_txt(label_path_for(path))
-        return self._annot_cache[path]
+        boxes = self._annot_cache.get(path)
+        if boxes is None:
+            if self._scanning:
+                return []          # unknown yet: the worker will fill it in
+            boxes = parse_yolo_txt(label_path_for(path))
+            self._annot_cache[path] = boxes
+        return boxes
 
     def _passes_filter(self, path):
+        if self._scanning:
+            # Annotation state is still being collected: showing every row
+            # beats showing a half-filtered list that keeps reshuffling.
+            return True
         boxes = self._annot_for(path)
         if self._filter_state_key == 'annotated' and not boxes:
             return False
@@ -827,22 +881,56 @@ class AnnotatorWindow(tk.Toplevel):
             self._refresh_img_list()
 
     def _refresh_img_list(self):
+        """Rebuild the image rows: filter change, scan finished, deletion.
+
+        Navigation must NOT call this — see _sync_img_list_selection().
+        """
         if getattr(self, "_img_tree", None) is None:
             return
-        self._img_tree.delete(*self._img_tree.get_children())
-        for p in self._viewer.files:
-            if not self._passes_filter(p):
-                continue
-            self._img_tree.insert(
-                "", tk.END, iid=p,
-                values=("✓" if self._annot_for(p) else "", os.path.basename(p)))
+        self._syncing_list = True
+        try:
+            self._img_tree.delete(*self._img_tree.get_children())
+            for p in self._viewer.files:
+                if not self._passes_filter(p):
+                    continue
+                self._img_tree.insert(
+                    "", tk.END, iid=p,
+                    values=("✓" if self._annot_for(p) else "", os.path.basename(p)))
+            self._highlight_current_in_list()
+        finally:
+            self._syncing_list = False
         self._update_img_panel_title()
-        self._highlight_current_in_list()
+
+    def _sync_img_list_selection(self):
+        """Cheap navigation update: move the highlight, no row rebuild."""
+        if getattr(self, "_img_tree", None) is None:
+            return
+        self._syncing_list = True
+        try:
+            self._highlight_current_in_list()
+        finally:
+            self._syncing_list = False
+        self._update_img_panel_title()
+
+    def _update_img_row(self, path):
+        """Refresh one row's ✓ mark instead of rebuilding the whole list."""
+        if getattr(self, "_img_tree", None) is None:
+            return
+        if self._img_tree.exists(path):
+            self._img_tree.set(path, "chk", "✓" if self._annot_for(path) else "")
+        elif self._passes_filter(path):
+            self._refresh_img_list()        # the row has to appear now
+            return
+        self._update_img_panel_title()
 
     def _update_img_panel_title(self):
         shown = len(self._img_tree.get_children())
-        self._img_panel.configure(
-            text=f"{lang.tr('annot_img_list')} ({shown}/{self._viewer.count})")
+        text = f"{lang.tr('annot_img_list')} ({shown}/{self._viewer.count})"
+        if self._scanning:
+            text += " · " + lang.tr('annot_scanning',
+                                    done=self._scan_done,
+                                    total=self._scan_total)
+        self._img_panel.configure(text=text)
 
     def _highlight_current_in_list(self):
         cur = self._viewer.current_path
@@ -852,7 +940,79 @@ class AnnotatorWindow(tk.Toplevel):
         else:
             self._img_tree.selection_remove(self._img_tree.selection())
 
+    # ── Background annotation scan ──
+
+    def _start_annotation_scan(self):
+        """Parse every label file off the UI thread and mark the rows.
+
+        Parsing all .txt files synchronously is what makes a large folder feel
+        frozen: the list now appears at once and the ✓ marks fill in.
+        """
+        self._scan_token += 1
+        token = self._scan_token
+        self._scan_queue = queue.Queue()
+        pending = [p for p in self._viewer.files if p not in self._annot_cache]
+        if not pending:
+            self._scanning = False
+            self._update_img_panel_title()
+            return
+        self._scanning = True
+        self._scan_total = len(pending)
+        self._scan_done = 0
+        self._update_img_panel_title()
+
+        def work():
+            found = {}
+            for i, path in enumerate(pending):
+                if token != self._scan_token:
+                    return
+                try:
+                    found[path] = parse_yolo_txt(label_path_for(path))
+                except Exception:
+                    found[path] = []
+                if (i + 1) % SCAN_CHUNK == 0:
+                    self._scan_queue.put((token, found))
+                    found = {}
+            self._scan_queue.put((token, found))
+            self._scan_queue.put((token, None))      # done marker
+
+        threading.Thread(target=work, daemon=True).start()
+        self.after(60, self._poll_scan)
+
+    def _poll_scan(self):
+        merged = finished = False
+        while True:
+            try:
+                token, chunk = self._scan_queue.get_nowait()
+            except queue.Empty:
+                break
+            if token != self._scan_token:
+                continue
+            if chunk is None:
+                finished = True
+                continue
+            if chunk:
+                self._annot_cache.update(chunk)
+                self._scan_done += len(chunk)
+                merged = True
+        if merged:
+            self._apply_scan_progress()
+        if finished:
+            self._scanning = False
+            self._refresh_img_list()
+            return
+        if self._scanning:
+            self.after(120, self._poll_scan)
+
+    def _apply_scan_progress(self):
+        """Fill in ✓ marks in place — never rebuild while a scan is running."""
+        for path in self._img_tree.get_children():
+            self._img_tree.set(path, "chk", "✓" if self._annot_for(path) else "")
+        self._update_img_panel_title()
+
     def _on_img_select(self, event=None):
+        if self._syncing_list:          # our own selection_set(), not a click
+            return
         sel = self._img_tree.selection()
         if not sel:
             return
@@ -897,18 +1057,59 @@ class AnnotatorWindow(tk.Toplevel):
 
     def _do_delete(self, path):
         dest_dir = self._delete_dir_for(path)
-        os.makedirs(dest_dir, exist_ok=True)
-        for src in (path, label_path_for(path)):
-            if os.path.exists(src):
+        # Release the decoded image first: a still-open handle is the classic
+        # reason a file cannot be moved on Windows, and it also keeps the
+        # canvas showing a file that no longer exists.
+        self._viewer.release_image()
+        try:
+            os.makedirs(dest_dir, exist_ok=True)
+            for src in (path, label_path_for(path)):
+                if not os.path.exists(src):
+                    continue
                 dst = os.path.join(dest_dir, os.path.basename(src))
                 if os.path.exists(dst):
                     os.remove(dst)
                 shutil.move(src, dst)
+        except OSError as exc:
+            messagebox.showerror(
+                lang.tr('annot_delete_title'),
+                lang.tr('annot_delete_failed', name=os.path.basename(path),
+                        err=str(exc)),
+                parent=self)
+            self._viewer.goto_index(self._viewer.index)   # restore the view
+            return
+
         self._annot_cache.pop(path, None)
         self._dirty = False              # the label file just went with it
-        self._viewer.remove_path(path)   # stays on the following image
+        idx_removed = self._viewer.index
+        new_index = self._viewer.remove_path(path)
         self._status_var.set(lang.tr('annot_deleted',
                                      img=os.path.basename(path), dest=dest_dir))
+        if new_index is None:
+            self._refresh_img_list()
+            self._update_status()
+            return
+        # The next file in folder order may be hidden by the active filter:
+        # move to the nearest visible one so the window really shows a new
+        # image instead of staying on the deleted one.
+        if not self._passes_filter(self._viewer.current_path):
+            self._jump_to_visible_after(idx_removed)
+        self._refresh_img_list()
+
+    def _jump_to_visible_after(self, idx_removed):
+        """Show the nearest image that passes the filter (forward, else back)."""
+        files = self._viewer.files
+        for j in range(max(0, idx_removed), len(files)):
+            if self._passes_filter(files[j]):
+                self._viewer.goto_index(j)
+                return
+        for j in range(min(idx_removed, len(files)) - 1, -1, -1):
+            if self._passes_filter(files[j]):
+                self._viewer.goto_index(j)
+                return
+        # Nothing matches the filter any more: blank the canvas, keep the list.
+        self._viewer._clear_image()
+        self._update_status()
 
     def _on_goto(self, event=None):
         try:
@@ -938,7 +1139,7 @@ class AnnotatorWindow(tk.Toplevel):
         self._viewer.set_boxes(boxes)
         self._dirty = False
         self._refresh_box_list()
-        self._refresh_img_list()
+        self._sync_img_list_selection()  # navigation must not rebuild the list
         self._update_status()
 
     # ── Box edits / list sync ──
@@ -965,7 +1166,7 @@ class AnnotatorWindow(tk.Toplevel):
             idx = int(sel[0])
             if 0 <= idx < len(self._viewer.boxes):
                 self._viewer.selected = idx
-                self._viewer._render()
+                self._viewer._render_overlay_only()
 
     def _refresh_box_list(self):
         self._tree.delete(*self._tree.get_children())
@@ -984,7 +1185,7 @@ class AnnotatorWindow(tk.Toplevel):
 
     def _deselect(self, event=None):
         self._viewer.selected = None
-        self._viewer._render()
+        self._viewer._render_overlay_only()
         self._viewer._notify_selection()
 
     def _undo(self):
@@ -1014,6 +1215,11 @@ class AnnotatorWindow(tk.Toplevel):
         path = self._viewer.current_path
         if not path:
             return
+        if not os.path.exists(path):
+            # The image was deleted (or moved) behind our back: never recreate
+            # its label file, which would resurrect a deleted sample.
+            self._dirty = False
+            return
         if not write_yolo_txt(label_path_for(path), self._viewer.boxes):
             if not silent:
                 messagebox.showerror(lang.tr('annot_tool'),
@@ -1021,7 +1227,7 @@ class AnnotatorWindow(tk.Toplevel):
                                      parent=self)
             return
         self._annot_cache[path] = self._viewer.get_boxes()  # ✓ mark up to date
-        self._refresh_img_list()
+        self._update_img_row(path)
         if self._classes_dirty:
             folder = os.path.dirname(path)
             save_classes_txt(os.path.join(folder, "classes.txt"), self._class_names)

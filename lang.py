@@ -273,8 +273,16 @@ STRINGS = {
     'annot_copy_prev':  {'zh': '复制上一张标注', 'en': 'Copy Prev Labels'},
     'annot_current_class': {'zh': '当前类别:', 'en': 'Current class:'},
     'annot_edit_classes': {'zh': '编辑类别...', 'en': 'Edit Classes...'},
-    'annot_hint':       {'zh': '拖拽=新框 ｜ 点选/拖动=移动 ｜ 手柄=缩放 ｜ 右键=改类/删除 ｜ 滚轮=缩放 ｜ 中键=平移 ｜ 双击=复位',
-                         'en': 'Drag=new box | Click+drag=move | Handles=resize | Right-click=class/delete | Wheel=zoom | Middle-drag=pan | Double-click=fit'},
+    'annot_shortcuts_keys': {'zh': ('键盘：0-9 切换/改类别  ·  A/D、←/→ 上一张/下一张  ·  Shift+D 删除图像  ·  '
+                                    'Ctrl+Shift+A/D 查找未标注  ·  Ctrl+S 保存  ·  Ctrl+Z / Ctrl+Y 撤销/重做  ·  '
+                                    'Delete 删除选中框  ·  Esc 取消选中'),
+                             'en': ('Keyboard: 0-9 switch/assign class  ·  A/D, ←/→ prev/next image  ·  Shift+D delete image  ·  '
+                                    'Ctrl+Shift+A/D find unannotated  ·  Ctrl+S save  ·  Ctrl+Z / Ctrl+Y undo/redo  ·  '
+                                    'Delete remove selected box  ·  Esc deselect')},
+    'annot_shortcuts_mouse': {'zh': ('鼠标：拖拽 画框  ·  点选/拖动 移动  ·  八点手柄 缩放  ·  右键 改类/删除  ·  '
+                                     '滚轮 缩放  ·  中键拖动 平移  ·  双击 复位'),
+                              'en': ('Mouse: drag draw box  ·  click/drag move  ·  8 handles resize  ·  right-click class/delete  ·  '
+                                     'wheel zoom  ·  middle-drag pan  ·  double-click fit')},
     'annot_box_list':   {'zh': '标注列表', 'en': 'Box List'},
     'annot_col_geo':    {'zh': '归一化坐标', 'en': 'Normalized'},
     'annot_change_class': {'zh': '改类别', 'en': 'Change class'},
@@ -304,4 +312,8 @@ STRINGS = {
     'annot_delete_remember': {'zh': '默认按此选择，不再询问', 'en': "Remember this choice, don't ask again"},
     'annot_deleted': {'zh': '已删除 {img} → {dest}', 'en': 'Deleted {img} → {dest}'},
     'annot_delete_skip': {'zh': '已按默认选择跳过删除。', 'en': 'Delete skipped (default choice).'},
+    'annot_delete_failed': {'zh': '删除失败: {name}\n\n{err}', 'en': 'Delete failed: {name}\n\n{err}'},
+    'annot_edge_next': {'zh': '已到最后一张图像', 'en': 'Already at the last image'},
+    'annot_edge_prev': {'zh': '已到第一张图像', 'en': 'Already at the first image'},
+    'annot_scanning': {'zh': '扫描标注 {done}/{total}', 'en': 'scanning labels {done}/{total}'},
 }

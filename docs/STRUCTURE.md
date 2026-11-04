@@ -1,6 +1,6 @@
-# 项目结构说明（YoloToJson v1.3.3.0）
+# 项目结构说明（YoloToJson v1.3.4.0）
 
-> 本文由接管时的实测结果整理，不是对 README 的复述。所有行号对应当前 `master_cr` 分支提交 `d388649`。
+> 本文由接管时的实测结果整理，不是对 README 的复述。行号对应 `master_cr`，随阶段 1/2 的改动更新。
 > 校验方式见文末「验证基线」。
 
 ## 1. 一句话定位
@@ -11,14 +11,14 @@ tkinter 桌面工具，把 YOLO 检测标注（`class_id cx cy w h`，归一化�
 
 | 项 | 实际值（已实测） |
 |---|---|
-| 版本 | `1.3.3.0`，`main.py:31` 为唯一代码源 |
+| 版本 | `1.3.4.0`，`main.py:31` 为唯一代码源 |
 | Python | 3.14.4（`C:\Python314\python.exe`） |
 | Pillow | 12.2.0 |
 | PyInstaller | 6.20.0 |
 | GUI | tkinter + ttk（`clam` 主题） |
 | 分支 | `master_cr`（与 `origin/master_cr` 同步），另有 `main` |
-| 代码量 | 12 个模块，共 4411 行；测试 5 个文件 615 行 |
-| 自动化测试 | 54 个用例（`tests/`，pytest），见 README「运行测试」 |
+| 代码量 | 12 个模块，共 4676 行；测试 6 个文件 984 行 |
+| 自动化测试 | 69 个用例（`tests/`，pytest），见 README「运行测试」 |
 
 ## 2. 目录结构
 
@@ -30,13 +30,13 @@ Yolo_to_json/
 ├── settings_manager.py     292 行  config.ini 持久化（含旧编码迁移）
 ├── lang.py                 307 行  i18n：180 条中英文案 + tr()
 ├── class_manager.py        300 行  类别映射表格组件（主窗口/标注器共用）
-├── viewer_base.py          294 行  图像浏览基类（缩放/导航/坐标换算）
+├── viewer_base.py          341 行  图像浏览基类（位图缓存/缩放/导航/坐标换算）
 ├── cropper_window.py       624 行  裁切工具窗口
 ├── image_cropper.py        157 行  裁切核心逻辑 + Region 归一化矩形
-├── annotator_window.py    1067 行  标注工具窗口（框编辑/撤销/列表/筛选/删除）
+├── annotator_window.py    1273 行  标注工具窗口（框编辑/撤销/列表/筛选/删除/后台扫描）
 ├── yolo_annotation.py      114 行  YOLO txt 读写 + classes.txt
 ├── ui_theme.py              42 行  颜色/字体/调色板常量
-├── tests/                  615 行  pytest：核心逻辑 / 配置 / i18n / GUI
+├── tests/                  984 行  pytest：核心逻辑 / 配置 / i18n / GUI / 标注器交互
 ├── build.spec                     PyInstaller 配置（hiddenimports 手写清单）
 ├── version_info.txt               Windows 版本资源（1.3.3.0）
 ├── requirements.txt               Pillow, pyinstaller
@@ -106,15 +106,24 @@ _start_conversion (main:607)
 
 ### 4.3 标注（编辑 → txt）
 ```
-_open_folder (annotator:666)
-  → viewer.set_files()  → 打开图像
-  → 逐图 parse_yolo_txt 建 _annot_cache: path → boxes   （✓ 标记/筛选/跳转共用）
+_open_folder
+  → viewer.load_folder()            重新列目录（外部增删文件在此刷新）
+  → _start_annotation_scan()        守护线程解析全部 txt → queue.Queue → after() 回填
+       _annot_cache: path → boxes   （✓ 标记/筛选/跳转共用）
+       期间列表不套用筛选，标题显示「扫描标注 n/total」
+  → _refresh_img_list()             建行（换图/保存不再调用它）
 画框/移动/缩放 → AnnotatorViewer.on_draw_* → Region 列表
+  → _render_overlay_only()          只重画 overlay，位图走缓存
   → _begin/_commit_gesture 维护每图独立撤销栈
-  → _save (annotator:974) → write_yolo_txt + 类别变更时写 classes.txt
-删除 (Shift+D) → _delete_image:831 → _do_delete:859
-  → 图像与同名 txt 移动到 图像目录的上一级/_delete
+  → _save() → write_yolo_txt + 类别变更时写 classes.txt
+导航 A/D → _nav_in_filter()         到首/末即停；只移动列表选中行
+删除 (Shift+D) → _delete_image() → _do_delete()
+  → release_image() 关闭句柄 → 图像与同名 txt 移到 图像目录的上一级/_delete
+  → 删除后跳到当前筛选下最近的可见图像（无则清空画布）
 ```
+
+> 线程约定：工作线程只往 `queue.Queue` 放数据，`self.after()` 与所有控件操作只在主线程执行
+> （tkinter 不允许跨线程调用 `after`）。
 
 ## 5. 坐标系约定（改动时最容易出错的地方）
 
@@ -144,7 +153,7 @@ _open_folder (annotator:666)
 
 ## 7. 构建与版本号
 
-版本号需同步 **3 处**（当前一致，均为 1.3.3.0）：`main.py:31` 的 `VERSION`、
+版本号需同步 **3 处**（当前一致，均为 1.3.4.0）：`main.py:31` 的 `VERSION`、
 `version_info.txt` 的 `filevers/prodvers/FileVersion/ProductVersion`、`README.md` 标题与正文。
 
 `build.spec` 用 `hiddenimports` **手写**列出 12 个模块——新增模块若忘记登记，打包后才会在运行时 ImportError。
@@ -165,13 +174,15 @@ _open_folder (annotator:666)
 
 在本机实测通过的项目，可作为后续改动的回归基线：
 
-1. `python -m pytest`（`tests/`）→ 54 个用例，桌面会话下全通过；无显示环境时 GUI 用例自动跳过。
+1. `python -m pytest`（`tests/`）→ 69 个用例，桌面会话下全通过；无显示环境时 GUI 用例自动跳过。
 2. `python -m compileall` 全部 12 模块 → 无语法错误。
 3. 隐藏窗口构造真实 GUI：主窗口 / 裁切窗口 / 标注窗口全部创建成功并能干净销毁
-   （标题分别为 `YoloToJson — … v1.3.3.0`、`图像裁切工具 — YoloToJson`、`YOLO 标注工具 — YoloToJson`）。
+   （标题分别为 `YoloToJson — … v1.3.4.0`、`图像裁切工具 — YoloToJson`、`YOLO 标注工具 — YoloToJson`）。
 4. 转换链路端到端：640×480 图 + 2 行 txt → JSON 两框，坐标 `[[224,144],[416,144],[416,336],[224,336]]` 正确。
 5. 标注读写往返：`parse_yolo_txt → write_yolo_txt` 数值一致（仅格式化位数差异）。
 6. 裁切链路：归一化 `(0.1,0.1,0.5,0.5)` → 320×240 输出正确。
+7. 性能基线（1500 张图 / 4000×3000 大图）：拖动框 1.0 ms/帧、打开文件夹 43 ms（UI 阻塞）、
+   按一次 A/D 12–24 ms、后台扫描 1500 张 ≈0.29 s。回归：`tests/test_annotator_flows.py`。
 7. 疑似「PIL 占用图像文件导致 Shift+D 删除失败」**已排除**：jpg/png/bmp/tif 在图像对象存活时 `shutil.move` 均成功，不存在文件锁。
 8. 旧版 GBK `config.ini` 不再导致启动崩溃：临时目录实测可正常启动、取值正确并自动迁移为 UTF-8。
 
@@ -181,4 +192,5 @@ _open_folder (annotator:666)
 - 菜单构建代码两份（`main:523` `_setup_menu` 与 `main:563` `_apply_language`）。
 - 模态对话框样板在 5 处重复（`transient`/`grab_set`/`resizable`）。
 - `annotator_window._build_ui` 115 行、`main._finish_conversion` 60 行，UI 与逻辑混杂。
-- 拖动框时每帧重建整张显示位图（`viewer_base._render`），4000×3000 图实测 57.7 ms/帧。
+- 拖动框时每帧重建整张显示位图 —— 已在阶段 2 改为位图缓存 + overlay-only 重绘
+  （12 MP 实测 57.7 → 1.0 ms/帧）。

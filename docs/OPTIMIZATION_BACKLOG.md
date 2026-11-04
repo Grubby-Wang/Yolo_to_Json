@@ -8,11 +8,19 @@
 | 阶段 | 内容 | 状态 |
 |---|---|---|
 | 1 | P0-1 / P0-2 / P0-3 + P1-1 测试骨架（另发现并修复 P0-4） | ✅ 已完成 |
-| 2 | P2-1 位图缓存 + overlay 分层重绘 | 待开始 |
-| 3 | P1-2/3/4/6/7 小重构 + P2-2 列表增量刷新 | 待开始 |
+| 2 | P2-1 位图缓存 + overlay 分层重绘；P2-2 列表增量刷新 + 后台扫描；另修 4 处交互缺陷（P2-4…P2-7） | ✅ 已完成 |
+| 3 | P1-2/3/4/6/7 小重构 | 待开始 |
 | 4 | 新功能（需确认优先级） | 待定 |
 
-阶段 1 完成后 `python -m pytest` 为 **53 通过 / 1 跳过**（跳过项为无显示环境时的 GUI 用例）。
+阶段 1 完成后 `python -m pytest` 为 53 通过 / 1 跳过；阶段 2 完成后为 **69 通过**（新增 15 条标注器交互回归，全部在旧代码上失败）。
+
+阶段 2 实测收益（1500 张图 / 4000×3000 大图，同一台机器）：
+
+| 指标 | 优化前 | 优化后 |
+|---|---|---|
+| 拖动框（12MP 图） | 57.7 ms/帧（≈17 fps） | **1.0 ms/帧（≈980 fps）** |
+| 打开文件夹（UI 阻塞） | ≈440 ms（275 装载 + 165 全量解析） | **43 ms**，解析转后台（1500 张 ≈0.29 s） |
+| 按一次 A/D | 48.8 ms（整表重建） | **12–24 ms**（换图 + 移动选中行） |
 
 ## 一、P0 已确认缺陷（3 条，均可复现）
 
@@ -116,9 +124,9 @@
 `.zcode/plans/` 里的上一轮计划被 `.gitignore` 忽略，随目录清理即丢失。
 **已处理**：`docs/` 已建立并纳入；上一轮计划归档到 `docs/history/`；`README.md` 的结构树已补上 `icon/` 与 `docs/`。
 
-## 三、P2 性能（已量化，最大的一项是 P2-1）
+## 三、P2 性能与交互（阶段 2 已全部关闭）
 
-### P2-1 拖动/缩放框时每帧重建整张位图 —— 大图明显掉帧
+### P2-1 ✅ 拖动/缩放框时每帧重建整张位图 —— 大图明显掉帧
 - **证据**：`viewer_base._render`（`viewer_base.py:255`）先 `canvas.delete("all")`，再
   `self._pil.resize(...)` + `ImageTk.PhotoImage(...)` 重建显示位图；而 `on_draw_move`
   （`annotator:238`）**每个鼠标移动事件**都调用 `self._render()`（`annotator:259`）。
@@ -135,9 +143,12 @@
   1. `viewer_base` 缓存 `PhotoImage`，仅在「换图 / 缩放比例变化 / 视口偏移变化」时重建位图；
   2. 新增 `_render_overlay_only()`：`delete("overlay")` 后只重画框与手柄；
   3. `on_draw_move` 改调 overlay-only；`_render()` 留给换图与缩放。
+- **已实施**：位图按 `(id(pil), 显示宽, 显示高)` 缓存在 `_photo_key`，位图只作为 `bitmap` 图元更新坐标；
+  标注器里所有「只改框/选中」的路径改为 `_render_overlay_only()`。12 MP 实测 **57.7 → 1.0 ms/帧**。
 - **验收**：拖动 12 MP 图片的框时帧率跟随鼠标（主观流畅），且框位置、手柄、拖拽虚框与改动前一致。
+  回归：`tests/test_annotator_flows.py::test_drag_keeps_the_cached_bitmap`、`::test_zoom_rebuilds_the_bitmap_once`。
 
-### P2-2 打开文件夹时在 UI 线程里逐张解析 txt
+### P2-2 ✅ 打开文件夹时在 UI 线程里逐张解析 txt
 `_refresh_img_list`（`annotator:792`）对每个可见行调用 `_annot_for(p)`（`annotator:761`）→ `parse_yolo_txt`。
 `_annot_cache` 是惰性的，所以**第一次刷新会把整个文件夹的 txt 全读一遍**，发生在主线程；
 且 `_refresh_img_list` 在换图（`annotator:890`）、框变化（`annotator:902`）、保存（`annotator:985`）时都会被调用，
@@ -145,34 +156,67 @@
 - **后果**：几千张图的文件夹，打开瞬间卡住；之后每按一次 A/D 都重建几千行 Treeview。
 - **改法**：打开文件夹时一次性后台扫描（线程 + 进度），列表改为「仅在筛选变化时重建」，
   当前图高亮只做 `selection_set` + `see`；单行 ✓ 状态用 `item(iid, values=…)` 就地更新。
+- **已实施**：`_start_annotation_scan()` 在守护线程里解析、每 200 个文件通过 `queue.Queue` +
+  `after()` 回传（tkinter 只能主线程调用 `after`），扫描期间列表不套用筛选、标题显示「扫描标注 n/total」；
+  换图只调 `_sync_img_list_selection()`，保存只更新单行 `_update_img_row()`。
 - **验收**：5000 张图文件夹打开后 UI 不冻结；A/D 连按不重排列表。
+  回归：`::test_scan_fills_the_cache_and_the_check_marks`、`::test_navigation_does_not_rebuild_the_image_list`。
 
 ### P2-3 每次设置变更都整文件重写 `config.ini`
 `settings_manager._save`（`settings_manager.py:37`）在每次 `set_*` 时被调用；勾选自动保存、
 改窗口大小、切类别都会立刻落盘。本地 SSD 无感，网络盘/机械盘会有卡顿。
 **改法**：内存置脏标记 + `after(500ms)` 去抖，或仅在窗口关闭/转换结束时统一写。
 
+### P2-4 ✅ 图像列表的「下一张」在末张后环绕（用户报告为"无限循环"）
+`_nav_in_filter`（旧 `annotator:757`）用 `paths[(i + step) % len(paths)]`，最后一张按下一张跳回第一张。
+**已修**：到边界只提示 `已到最后一张/第一张图像`（`annot_edge_next/prev`），不再环绕；
+筛选子集内同样按边界停止。回归：`::test_next_stops_at_last_image`、`::test_prev_stops_at_first_image`、
+`::test_next_stops_at_the_end_of_the_filtered_set`。
+
+### P2-5 ✅ 带筛选删除图像后，窗口仍停在已删除的图像上
+旧 `_do_delete` 依赖 `remove_path()` 的"下一个索引"，而下一个文件可能被当前筛选隐藏，
+于是画布停在已被移走的图（可视上"删除没生效"），列表面板与画布状态不一致。
+**已修**：删除前先 `release_image()` 关闭文件句柄；删完若当前图不满足筛选，
+就按「向后找最近的可见图 → 否则向前 → 都没有则清空画布」处理；移动失败会弹错误框并保持原样。
+**另修**：`_save()` 增加「图像不存在就不写标签」保护 —— 否则一次自动保存会把刚删除的 `.txt` 写回来，
+表现为"点了保存才算删干净"。
+回归：`::test_delete_under_filter_shows_the_next_visible_image`、`::test_delete_leaves_no_stale_label_file`、
+`::test_deleting_the_last_visible_image_clears_the_canvas`、`::test_delete_failure_is_reported_and_keeps_the_image`。
+
+### P2-6 ✅ 重新打开同一个图像文件夹时列表不刷新
+旧 `_open_folder` 只清缓存后 `load_folder`，若列表内容未变（或扫描未触发）就不会重建行，
+外部新增/删除的文件看不到。
+**已修**：每次打开目录都重新列目录、强制 `_refresh_img_list()` 并重新启动扫描；
+筛选在扫描结束后自动重新套用。回归：`::test_reopening_the_folder_refreshes_the_list`、
+`::test_reopening_with_a_filter_applies_it_after_the_scan`。
+
+### P2-7 ✅ 快捷键只显示了一半
+旧界面只有一行 `annot_hint`，且不含 Shift+D / Ctrl+Shift+A/D / Ctrl+S 等。
+**已修**：工具栏下新增两行提示——`键盘：…` 与 `鼠标：…`，覆盖全部绑定；
+窗口变窄时按宽度自动换行（`<Configure>` → `wraplength`）。回归：`::test_shortcut_line_shows_every_binding`。
+
 ## 四、P3 细节（顺手清理，工作量小）
 
-1. `lang.tr` 缺键时静默返回键名（`lang.py:47`）→ 开发期应 `warnings.warn`，避免把 key 露给用户。
-2. `log_complete` 中文/英文占位符不一致（`lang.py:151`）——英文丢了「共 M 个」的信息，随 P0-1 一起修。
+1. ✅ `lang.tr` 缺键时静默返回键名 → 已改为 `warnings.warn`（缺参数同样只告警不抛）。
+2. ✅ `log_complete` 中英占位符不一致 → 已补齐 `{total}`（P0-1 一并修）。
 3. 7 个 i18n 键疑似未被字面引用：实测其中 `crop_done`、`crop_status_progress`、`file_not_found`、
    `log_done_summary`、`select_yolo_file` 均无实际调用点（仅 `lang.py` 定义），可清理；
    `log_skipped` 通过 `_FILE_STATUS_LOG` 字典间接使用，**不能删**。
-4. 颜色绕过主题：`annotator_window.py:439` 写死 `bg="#F0F2F5"`、`:490` 写死 `#6B7280`、`:346` 写死 `#888888`，
+4. 颜色绕过主题：`annotator_window.py` 仍写死 `bg="#F0F2F5"`、`#6B7280`、`#888888`，
    与 `ui_theme.py` 中同名常量重复。
 5. `yolo_to_json.py:49` `open(yolo_file_path, 'r')` 未指定编码（标注模块已按 utf-8→gbk 兜底，转换器没有）。
 6. `yolo_to_json.py:202`：未传 `log_callback` 时把**成功信息**也塞进 `result['errors']`，字段语义被污染。
-7. `viewer_base.py:125` `Image.open` 未 `close()`；已实测不会锁文件（删除/移动无影响），但异常图片会留悬挂句柄。
-8. `annotator_window.py:299-304` 拖拽误触分支同时用 `_cancel_gesture()` 又手工 `self.boxes = orig` 回滚，两条回滚路径重叠，建议只留一条。
+7. ✅ `viewer_base` 的 `Image.open` 未关闭 → 已随 P2-1 改为 `release_image()`，
+   换图与删除前都会关闭句柄（也顺带消除了 Windows 上"文件被占用"的隐患）。
+8. `annotator_window.py` 拖拽误触分支同时用 `_cancel_gesture()` 又手工 `self.boxes = orig` 回滚，两条回滚路径重叠，建议只留一条。
 
 ## 五、建议的推进顺序
 
 | 阶段 | 内容 | 产出 | 风险 |
 |---|---|---|---|
 | **1. 稳住** ✅ | P0-1 / P0-2 / P0-3 / P0-4 + P1-1 测试骨架 | 4 个可复现缺陷关闭，`pytest` 53 通过 | 已完成 |
-| **2. 提速** | P2-1 位图缓存 + overlay-only 重绘 | 大图拖框流畅，可量化对比 | 中，需回归三个窗口的缩放/平移/拖拽 |
-| **3. 还债** | P1-2/3/4/6/7 小重构 + P2-2 列表增量刷新 | 新增格式/菜单/快捷键只改一处 | 中，纯结构调整，行为不变 |
+| **2. 提速** ✅ | P2-1 位图缓存 + overlay-only；P2-2 后台扫描；P2-4…P2-7 交互修复 | 拖框 57.7→1.0 ms/帧；开目录 440→43 ms；`pytest` 69 通过 | 已完成 |
+| **3. 还债** | P1-2/3/4/6/7 小重构 | 新增格式/菜单/快捷键只改一处 | 中，纯结构调整，行为不变 |
 | **4. 加功能** | 待定（见下） | — | — |
 
 **第 4 阶段的功能候选项**（需你确认优先级）：
