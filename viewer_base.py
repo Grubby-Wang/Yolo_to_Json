@@ -15,11 +15,9 @@ from tkinter import ttk
 
 from PIL import Image, ImageTk
 
+from constants import IMAGE_EXTENSIONS
+from ui_theme import CANVAS_BG, CANVAS_FG
 import lang
-
-
-CANVAS_BG = "#2B2D31"
-CANVAS_FG = "#9CA3AF"
 
 
 class ImageViewerBase(ttk.Frame):
@@ -37,6 +35,7 @@ class ImageViewerBase(ttk.Frame):
         super().__init__(parent, **kw)
 
         self._files = []
+        self._index_by_path = {}  # normcase(path) → index, kept in sync with _files
         self._index = -1
         self._pil = None          # current PIL image (original size)
         self._photo = None        # keep a reference so tk doesn't GC it
@@ -75,10 +74,22 @@ class ImageViewerBase(ttk.Frame):
 
     def set_files(self, paths):
         self._files = list(paths)
+        self._rebuild_path_index()
         if self._files:
             self.goto_index(0)
         else:
             self._clear_image()
+
+    def _rebuild_path_index(self):
+        """Case-insensitive path → index map (Windows paths are not cased)."""
+        self._index_by_path = {
+            os.path.normcase(os.path.abspath(p)): i
+            for i, p in enumerate(self._files)
+        }
+
+    def index_of(self, path):
+        """Index of `path` in the list, or -1; case-insensitive on purpose."""
+        return self._index_by_path.get(os.path.normcase(os.path.abspath(path)), -1)
 
     def _clear_image(self):
         """Drop the current image and show the empty-canvas hint.
@@ -94,7 +105,7 @@ class ImageViewerBase(ttk.Frame):
 
     def load_folder(self, folder, extensions=None):
         if extensions is None:
-            extensions = ['.jpg', '.jpeg', '.png', '.bmp', '.tiff', '.tif']
+            extensions = IMAGE_EXTENSIONS
         allowed = {ext.lower() for ext in extensions}
         try:
             names = os.listdir(folder)
@@ -154,11 +165,11 @@ class ImageViewerBase(ttk.Frame):
         followed the removed one (or the previous one when removing the last).
         Returns the new current index, or None when the list became empty.
         """
-        try:
-            idx = self._files.index(path)
-        except ValueError:
+        idx = self.index_of(path)
+        if idx < 0:
             return self._index
         self._files.pop(idx)
+        self._rebuild_path_index()
         if not self._files:
             self._clear_image()
             if self.on_image_changed:

@@ -12,16 +12,19 @@ import queue
 import shutil
 import threading
 import tkinter as tk
+from functools import partial
 from tkinter import ttk, filedialog, messagebox
 
 import lang
 from viewer_base import ImageViewerBase
-from ui_theme import BOX_PALETTE, FG_ACCENT, FG_SUCCESS, FG_WARN, FG_ERROR
+from ui_theme import (BOX_PALETTE, BG_MAIN, FG_ACCENT, FG_SUCCESS, FG_WARN,
+                      FG_ERROR, FG_HINT, FG_DIM, DRAG_COLOR)
 from yolo_annotation import (parse_yolo_txt, write_yolo_txt,
                              load_classes_txt, save_classes_txt,
                              label_path_for)
 from class_manager import ClassManagerFrame
 from image_cropper import Region
+from ui_kit import ModalDialog, focus_window
 
 HANDLE = 6          # half-size of resize handles, canvas px
 MIN_BOX_PX = 3      # minimum box size, image px
@@ -151,6 +154,7 @@ class AnnotatorViewer(ImageViewerBase):
         self._drag_idx = None
         self._handle = None
         self._move_orig = None
+        self._gesture_orig = None
 
     def _notify_change(self):
         if self.on_boxes_changed:
@@ -298,13 +302,10 @@ class AnnotatorViewer(ImageViewerBase):
                 self._commit_gesture()
                 self._notify_selection()
             else:
-                # accidental click: discard gesture, keep prior state
-                orig = self._gesture_orig
-                self._gesture_orig = None
+                # Accidental click: nothing was appended, so dropping the
+                # gesture is enough — no second rollback path needed.
                 self._cancel_gesture()
-                if orig is not None:
-                    self.boxes = orig
-                    self._render_overlay_only()
+                self._render_overlay_only()
         elif self._mode == 'move':
             self._commit_gesture()
         elif self._mode == 'resize':
@@ -346,7 +347,7 @@ class AnnotatorViewer(ImageViewerBase):
                 cid = int(b.label)
             except (TypeError, ValueError):
                 cid = -1
-            color = BOX_PALETTE[cid % len(BOX_PALETTE)] if cid >= 0 else "#888888"
+            color = BOX_PALETTE[cid % len(BOX_PALETTE)] if cid >= 0 else FG_DIM
             px, py, pw, ph = self._box_px(i)
             x0, y0 = self.image_to_canvas(px, py)
             x1, y1 = self.image_to_canvas(px + pw, py + ph)
@@ -373,7 +374,7 @@ class AnnotatorViewer(ImageViewerBase):
             x0, y0 = self.image_to_canvas(self._drag_rect[0], self._drag_rect[1])
             x1, y1 = self.image_to_canvas(self._drag_rect[2], self._drag_rect[3])
             self.canvas.create_rectangle(
-                x0, y0, x1, y1, outline="#FFFFFF", width=1,
+                x0, y0, x1, y1, outline=DRAG_COLOR, width=1,
                 dash=(4, 3), tags=("overlay",))
 
 
@@ -384,19 +385,34 @@ class ClassListShim:
         self.class_names = dict(mapping)
 
 
-class DeleteConfirmDialog(tk.Toplevel):
+class ClassEditorDialog(ModalDialog):
+    """ClassManagerFrame in a modal dialog; result: list of names or None."""
+
+    def __init__(self, parent, mapping):
+        super().__init__(parent, lang.tr('annot_edit_classes'))
+        self._frame = ClassManagerFrame(self, ClassListShim(mapping))
+        self._frame.pack(fill=tk.BOTH, expand=True, padx=8, pady=(8, 0))
+        btns = ttk.Frame(self, padding=(8, 6, 8, 8))
+        btns.pack(fill=tk.X)
+        ttk.Button(btns, text=lang.tr('crop_confirm_btn_save'),
+                   command=self._apply).pack(side=tk.RIGHT)
+        # Closing with the window button keeps the old behaviour (apply);
+        # Esc means cancel.
+        self.protocol("WM_DELETE_WINDOW", self._apply)
+        self.geometry("420x460")
+
+    def _apply(self):
+        self._finish(self._frame.get_class_list())
+
+
+class DeleteConfirmDialog(ModalDialog):
     """Modal yes/no dialog with a remember-my-choice checkbox.
 
     result: (yes: bool, remember: bool), or None when dismissed.
     """
 
     def __init__(self, parent, message, title):
-        super().__init__(parent)
-        self.result = None
-        self.title(title)
-        self.resizable(False, False)
-        self.transient(parent)
-        self.grab_set()
+        super().__init__(parent, title)
 
         ttk.Label(self, text=message, justify=tk.LEFT, padding=12).pack()
         self._remember = tk.BooleanVar(value=False)
@@ -405,20 +421,13 @@ class DeleteConfirmDialog(tk.Toplevel):
 
         btns = ttk.Frame(self, padding=(12, 6, 12, 12))
         btns.pack(fill=tk.X)
-        ttk.Button(btns, text=lang.tr('annot_delete_yes'),
-                   command=lambda: self._done(True)).pack(side=tk.LEFT, padx=2)
-        ttk.Button(btns, text=lang.tr('annot_delete_no'),
-                   command=lambda: self._done(False)).pack(side=tk.LEFT, padx=2)
-
-        self.bind("<Escape>", lambda e: self.destroy())
-        self.update_idletasks()
-        x = parent.winfo_rootx() + (parent.winfo_width() - self.winfo_width()) // 2
-        y = parent.winfo_rooty() + (parent.winfo_height() - self.winfo_height()) // 2
-        self.geometry(f"+{max(0, x)}+{max(0, y)}")
+        ttk.Button(btns, text=lang.tr('annot_delete_yes'), command=lambda: self._done(True)
+                   ).pack(side=tk.LEFT, padx=2)
+        ttk.Button(btns, text=lang.tr('annot_delete_no'), command=lambda: self._done(False)
+                   ).pack(side=tk.LEFT, padx=2)
 
     def _done(self, yes):
-        self.result = (yes, self._remember.get())
-        self.destroy()
+        self._finish((yes, self._remember.get()))
 
 
 class AnnotatorWindow(tk.Toplevel):
@@ -445,7 +454,7 @@ class AnnotatorWindow(tk.Toplevel):
         self.title(f"{lang.tr('annot_tool')} — YoloToJson")
         self.geometry(settings.annot_window_geometry)
         self.minsize(960, 600)
-        self.configure(bg="#F0F2F5")
+        self.configure(bg=BG_MAIN)
 
         self._i18n = []          # (widget, lang key) pairs retranslated in place
         self._build_ui()
@@ -455,6 +464,13 @@ class AnnotatorWindow(tk.Toplevel):
     # ── UI construction ──
 
     def _build_ui(self):
+        self._build_toolbar()           # open / navigate / undo / save
+        self._build_class_bar()         # current class + edit classes
+        self._build_shortcuts_bar()     # keyboard + mouse cheat sheet
+        self._build_body()              # canvas + box list + image list
+        self._build_status_bar()
+
+    def _build_toolbar(self):
         bar1 = ttk.Frame(self)
         bar1.pack(fill=tk.X, padx=8, pady=(8, 2))
         self._bind_text(ttk.Button(bar1, command=self._open_folder),
@@ -492,6 +508,7 @@ class AnnotatorWindow(tk.Toplevel):
             ttk.Button(bar1, command=self._save, state="disabled"), 'annot_save')
         self._btn_save.pack(side=tk.RIGHT, padx=2)
 
+    def _build_class_bar(self):
         bar2 = ttk.Frame(self)
         bar2.pack(fill=tk.X, padx=8, pady=(2, 4))
         self._bind_text(ttk.Label(bar2), 'annot_current_class').pack(
@@ -502,21 +519,22 @@ class AnnotatorWindow(tk.Toplevel):
         self._bind_text(ttk.Button(bar2, command=self._edit_classes),
                         'annot_edit_classes').pack(side=tk.LEFT, padx=2)
 
-        # Row 3: every shortcut, split into a keyboard line and a mouse line
-        # so a long Chinese sentence does not wrap into an orphan fragment.
+    def _build_shortcuts_bar(self):
+        # Two lines (keyboard / mouse) so a long Chinese sentence does not
+        # wrap into an orphan fragment.
         bar3 = ttk.Frame(self)
         bar3.pack(fill=tk.X, padx=8, pady=(0, 2))
         self._lbl_shortcuts = self._bind_text(
-            ttk.Label(bar3, foreground="#6B7280", justify=tk.LEFT),
+            ttk.Label(bar3, foreground=FG_HINT, justify=tk.LEFT),
             'annot_shortcuts_keys')
         self._lbl_shortcuts.pack(fill=tk.X, anchor=tk.W)
         self._lbl_shortcuts_mouse = self._bind_text(
-            ttk.Label(bar3, foreground="#6B7280", justify=tk.LEFT),
+            ttk.Label(bar3, foreground=FG_HINT, justify=tk.LEFT),
             'annot_shortcuts_mouse')
         self._lbl_shortcuts_mouse.pack(fill=tk.X, anchor=tk.W)
         self.bind("<Configure>", self._on_window_configure)
 
-        # Viewer + box list
+    def _build_body(self):
         body = ttk.Frame(self)
         body.pack(fill=tk.BOTH, expand=True, padx=8)
         body.columnconfigure(0, weight=1)
@@ -535,8 +553,11 @@ class AnnotatorWindow(tk.Toplevel):
         side.columnconfigure(0, weight=1)
         side.rowconfigure(0, weight=1)     # box list ≈ 1/4 of the height
         side.rowconfigure(1, weight=3)     # image list ≈ 3/4
+        self._build_box_panel(side)
+        self._build_image_panel(side)
 
-        self._box_panel = self._bind_text(ttk.LabelFrame(side), 'annot_box_list')
+    def _build_box_panel(self, parent):
+        self._box_panel = self._bind_text(ttk.LabelFrame(parent), 'annot_box_list')
         self._box_panel.grid(row=0, column=0, sticky="nsew")
         self._tree = ttk.Treeview(self._box_panel, columns=("num", "cls", "geo"),
                                   show="headings", selectmode="browse")
@@ -551,7 +572,8 @@ class AnnotatorWindow(tk.Toplevel):
         self._bind_text(ttk.Button(self._box_panel, command=self._delete_selected),
                         'annot_delete_box').pack(fill=tk.X, padx=4, pady=(0, 4))
 
-        self._img_panel = self._bind_text(ttk.LabelFrame(side), 'annot_img_list')
+    def _build_image_panel(self, parent):
+        self._img_panel = self._bind_text(ttk.LabelFrame(parent), 'annot_img_list')
         self._img_panel.grid(row=1, column=0, sticky="nsew", pady=(6, 0))
 
         filt = ttk.Frame(self._img_panel)
@@ -577,7 +599,8 @@ class AnnotatorWindow(tk.Toplevel):
         self._img_tree.column("name", width=190)
         self._img_tree.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
         self._img_tree.bind("<<TreeviewSelect>>", self._on_img_select)
-        # Status bar
+
+    def _build_status_bar(self):
         self._status_var = tk.StringVar(value=lang.tr('status_ready'))
         self._status_lbl = ttk.Label(self, textvariable=self._status_var,
                                      foreground=FG_ACCENT, anchor=tk.W)
@@ -622,34 +645,39 @@ class AnnotatorWindow(tk.Toplevel):
         self._update_status()
 
     def _bind_keys(self):
-        self.bind("<Left>", lambda e: self._nav_prev())
-        self.bind("<Right>", lambda e: self._nav_next())
-        self.bind("<Escape>", self._deselect)
-        self.bind("<Delete>", lambda e: self._delete_selected())
-        self.bind("<Control-z>", lambda e: self._undo())
-        self.bind("<Control-y>", lambda e: self._redo())
-        self.bind("<Control-s>", lambda e: self._save())
-        for d in "0123456789":
-            self.bind(d, lambda e, n=int(d): self._on_digit(n))
-        # A/D one-hand navigation; Shift+D deletes the current image;
-        # Ctrl+Shift+A/D jump to prev/next unannotated (full list scan).
-        for key in ("a", "A"):
-            self.bind(key, lambda e: self._nav_prev())
-            self._viewer.canvas.bind(f"<KeyPress-{key}>", lambda e: self._nav_prev())
-        self.bind("d", lambda e: self._nav_next())
-        self._viewer.canvas.bind("<KeyPress-d>", lambda e: self._nav_next())
-        self.bind("D", lambda e: self._delete_image())
-        self._viewer.canvas.bind("<KeyPress-D>", lambda e: self._delete_image())
-        for seq, step in (("<Control-Shift-KeyPress-A>", -1),
-                          ("<Control-Shift-KeyPress-a>", -1),
-                          ("<Control-Shift-KeyPress-D>", +1),
-                          ("<Control-Shift-KeyPress-d>", +1)):
-            self.bind(seq, lambda e, s=step: self._goto_unannotated(s))
-            self._viewer.canvas.bind(seq, lambda e, s=step: self._goto_unannotated(s))
-        self._viewer.canvas.bind("<Left>", lambda e: self._nav_prev())
-        self._viewer.canvas.bind("<Right>", lambda e: self._nav_next())
-        self._viewer.canvas.bind("<Escape>", self._deselect)
-        self._viewer.canvas.bind("<Delete>", lambda e: self._delete_selected())
+        """Bind every shortcut from one table, on the window AND the canvas.
+
+        Focus sits on the canvas most of the time and a Toplevel binding does
+        not fire for keys the canvas consumes, so both targets get the same
+        sequence → action mapping. Adding a shortcut is one list entry.
+        """
+        bindings = [
+            ("<Left>", self._nav_prev),
+            ("<Right>", self._nav_next),
+            ("<Escape>", self._deselect),
+            ("<Delete>", self._delete_selected),
+            ("<Control-z>", self._undo),
+            ("<Control-y>", self._redo),
+            ("<Control-s>", self._save),
+            # A/D one-hand navigation; Shift+D deletes the current image
+            ("a", self._nav_prev),
+            ("A", self._nav_prev),
+            ("d", self._nav_next),
+            ("D", self._delete_image),
+            # Ctrl+Shift+A/D jump to prev/next unannotated (full-list search)
+            ("<Control-Shift-KeyPress-A>", partial(self._goto_unannotated, -1)),
+            ("<Control-Shift-KeyPress-a>", partial(self._goto_unannotated, -1)),
+            ("<Control-Shift-KeyPress-D>", partial(self._goto_unannotated, +1)),
+            ("<Control-Shift-KeyPress-d>", partial(self._goto_unannotated, +1)),
+        ]
+        bindings += [(digit, partial(self._on_digit, int(digit)))
+                     for digit in "0123456789"]
+        self._shortcuts = dict(bindings)    # introspectable: tests / help
+
+        for sequence, action in bindings:
+            callback = lambda event, call=action: call()
+            self.bind(sequence, callback)
+            self._viewer.canvas.bind(sequence, callback)
 
     # ── Class management ──
 
@@ -706,27 +734,11 @@ class AnnotatorWindow(tk.Toplevel):
 
     def _edit_classes(self):
         mapping = {str(i): n for i, n in enumerate(self._class_names)}
-        shim = ClassListShim(mapping)
-        dlg = tk.Toplevel(self)
-        dlg.title(lang.tr('annot_edit_classes'))
-        dlg.transient(self)
-        dlg.grab_set()
-        frame = ClassManagerFrame(dlg, shim)
-        frame.pack(fill=tk.BOTH, expand=True)
-        dlg.geometry(f"420x420+{self.winfo_rootx() + 80}+{self.winfo_rooty() + 60}")
-
-        def close():
-            names = frame.get_class_list()
-            if names != self._class_names:
-                self._set_class_names(names)
-                self._classes_dirty = True
-                self._refresh_box_list()
-            dlg.destroy()
-
-        dlg.protocol("WM_DELETE_WINDOW", close)
-        ttk.Button(dlg, text=lang.tr('crop_confirm_btn_save'),
-                   command=close).pack(pady=6)
-        self.wait_window(dlg)
+        names = ClassEditorDialog(self, mapping).show()
+        if names is not None and names != self._class_names:
+            self._set_class_names(names)
+            self._classes_dirty = True
+            self._refresh_box_list()
 
     # ── Folder open / navigation ──
 
@@ -762,9 +774,7 @@ class AnnotatorWindow(tk.Toplevel):
 
     def _refocus(self):
         """Bring this tool window back to front after a native dialog."""
-        self.deiconify()
-        self.lift()
-        self.focus_force()
+        focus_window(self)
 
     def _check_dirty_before_nav(self):
         """True = proceed; False = stay. Auto-saves or asks first."""
@@ -809,18 +819,17 @@ class AnnotatorWindow(tk.Toplevel):
             target = paths[j]
         else:
             # current image is filtered out: step to its neighbor in full order
-            full = self._viewer.files
-            ci = full.index(cur)
+            ci = self._viewer.index
             if step > 0:
-                target = next((p for p in paths if full.index(p) > ci), None)
+                target = next((p for p in paths if self._viewer.index_of(p) > ci), None)
             else:
-                before = [p for p in paths if full.index(p) < ci]
+                before = [p for p in paths if self._viewer.index_of(p) < ci]
                 target = before[-1] if before else None
             if target is None:
                 self._status_var.set(lang.tr('annot_edge_next' if step > 0 else 'annot_edge_prev'))
                 return
         if target != cur and self._check_dirty_before_nav():
-            self._viewer.goto_index(self._viewer.files.index(target))
+            self._viewer.goto_index(self._viewer.index_of(target))
 
     def _goto_unannotated(self, step):
         """Ctrl+Shift+A/D: scan the FULL list (wrapping) for an unannotated image."""
@@ -1020,7 +1029,7 @@ class AnnotatorWindow(tk.Toplevel):
         if path == self._viewer.current_path:
             return
         if self._check_dirty_before_nav():
-            self._viewer.goto_index(self._viewer.files.index(path))
+            self._viewer.goto_index(self._viewer.index_of(path))
 
     # ── Image deletion (Shift+D) ──
 
@@ -1044,10 +1053,10 @@ class AnnotatorWindow(tk.Toplevel):
                         txt=os.path.basename(txt) if os.path.exists(txt) else "—",
                         dest=self._delete_dir_for(path)),
                 lang.tr('annot_delete_title'))
-            self.wait_window(dlg)
-            if dlg.result is None:
+            result = dlg.show()
+            if result is None:
                 return
-            yes, remember = dlg.result
+            yes, remember = result
             if remember:
                 self._settings.delete_remember = True
                 self._settings.delete_default_yes = yes

@@ -18,10 +18,10 @@ from tkinter import ttk, filedialog, messagebox, scrolledtext
 import lang
 from viewer_base import ImageViewerBase
 from image_cropper import Region, batch_crop, crop_image, make_crop_path
+from ui_kit import ModalDialog, focus_window, drain_callbacks
+from ui_theme import (RECT_COLOR, LEVEL_COLORS, BG_MAIN, BG_LOG, FG_ACCENT,
+                      FG_PRIMARY, FONT_LOG)
 
-RECT_COLOR = "#FF3B30"
-LEVEL_COLORS = {'info': "#1F2937", 'success': "#059669",
-                'warn': "#D97706", 'error': "#DC2626"}
 CONFLICT_KEYS = ('overwrite', 'skip')
 
 
@@ -109,57 +109,38 @@ class CropperViewer(ImageViewerBase):
         self._redraw_overlay()
 
 
-class SaveCropDialog(tk.Toplevel):
+class SaveCropDialog(ModalDialog):
     """Modal 3-choice dialog: save to session dir / change folder / cancel.
 
     result: ('save', None) | ('other', chosen_dir) | None (cancelled).
     """
 
     def __init__(self, parent, message, title):
-        super().__init__(parent)
-        self.result = None
-        self.title(title)
-        self.resizable(False, False)
-        self.transient(parent)
-        self.grab_set()
+        super().__init__(parent, title)
 
         ttk.Label(self, text=message, justify=tk.LEFT, padding=12).pack()
         btns = ttk.Frame(self, padding=(12, 0, 12, 12))
         btns.pack(fill=tk.X)
         ttk.Button(btns, text=lang.tr('crop_confirm_btn_save'),
-                   command=lambda: self._done('save')).pack(side=tk.LEFT, padx=2)
+                   command=lambda: self._finish(('save', None))
+                   ).pack(side=tk.LEFT, padx=2)
         ttk.Button(btns, text=lang.tr('crop_confirm_btn_other'),
                    command=self._choose_other).pack(side=tk.LEFT, padx=2)
         ttk.Button(btns, text=lang.tr('crop_confirm_btn_cancel'),
-                   command=self.destroy).pack(side=tk.LEFT, padx=2)
-
-        self.bind("<Escape>", lambda e: self.destroy())
-        self.update_idletasks()
-        x = parent.winfo_rootx() + (parent.winfo_width() - self.winfo_width()) // 2
-        y = parent.winfo_rooty() + (parent.winfo_height() - self.winfo_height()) // 2
-        self.geometry(f"+{max(0, x)}+{max(0, y)}")
-
-    def _done(self, action):
-        self.result = (action, None)
-        self.destroy()
+                   command=self._cancel).pack(side=tk.LEFT, padx=2)
 
     def _choose_other(self):
         path = filedialog.askdirectory(parent=self,
                                        title=lang.tr('select_folder_title'))
         if path:
-            self.result = ('other', path)
-            self.destroy()
+            self._finish(('other', path))
 
 
-class SelectImagesDialog(tk.Toplevel):
+class SelectImagesDialog(ModalDialog):
     """Modal multi-select list of the loaded images (全选/全不选/反选)."""
 
     def __init__(self, parent, paths):
-        super().__init__(parent)
-        self.result = None
-        self.title(lang.tr('crop_select_title'))
-        self.transient(parent)
-        self.grab_set()
+        super().__init__(parent, lang.tr('crop_select_title'))
 
         self._tree = ttk.Treeview(self, columns=("name",), show="headings",
                                   height=16, selectmode="extended")
@@ -181,10 +162,11 @@ class SelectImagesDialog(tk.Toplevel):
         ttk.Button(btns, text=lang.tr('crop_select_ok'),
                    command=self._apply).pack(side=tk.RIGHT, padx=2)
         ttk.Button(btns, text=lang.tr('btn_cancel'),
-                   command=self.destroy).pack(side=tk.RIGHT, padx=2)
+                   command=self._cancel).pack(side=tk.RIGHT, padx=2)
 
         self._sel('all')
-        self.geometry(f"+{parent.winfo_rootx() + 60}+{parent.winfo_rooty() + 60}")
+        self.resizable(True, True)
+        self.geometry("520x460")
 
     def _sel(self, mode):
         kids = self._tree.get_children()
@@ -198,8 +180,7 @@ class SelectImagesDialog(tk.Toplevel):
             self._tree.selection_set([k for k in kids if k not in cur])
 
     def _apply(self):
-        self.result = list(self._tree.selection())
-        self.destroy()
+        self._finish(list(self._tree.selection()))
 
 
 class BatchCropWorker:
@@ -248,7 +229,7 @@ class CropWindow(tk.Toplevel):
         self.title(f"{lang.tr('crop_tool')} — YoloToJson")
         self.geometry(settings.crop_window_geometry)
         self.minsize(860, 560)
-        self.configure(bg="#F0F2F5")
+        self.configure(bg=BG_MAIN)
 
         self._i18n = []          # (widget, lang key) pairs retranslated in place
         self._build_ui()
@@ -259,6 +240,13 @@ class CropWindow(tk.Toplevel):
     # ── UI construction ──
 
     def _build_ui(self):
+        self._build_toolbar()        # open / navigate / auto-save
+        self._build_output_bar()     # target folder / conflict strategy
+        self._build_viewer()         # the canvas itself
+        self._build_batch_bar()      # apply-all / apply-selected / rect label
+        self._build_footer()         # progress bar + mini log
+
+    def _build_toolbar(self):
         # Toolbar row 1: open / navigate / auto-save
         bar1 = ttk.Frame(self)
         bar1.pack(fill=tk.X, padx=8, pady=(8, 2))
@@ -270,7 +258,7 @@ class CropWindow(tk.Toplevel):
         ttk.Separator(bar1, orient=tk.VERTICAL).pack(side=tk.LEFT, fill=tk.Y, padx=8)
         self._bind_text(ttk.Button(bar1, width=7, command=self._viewer_prev),
                         'crop_prev').pack(side=tk.LEFT, padx=2)
-        self._lbl_counter = ttk.Label(bar1, text="-", foreground="#2563EB")
+        self._lbl_counter = ttk.Label(bar1, text="-", foreground=FG_ACCENT)
         self._lbl_counter.pack(side=tk.LEFT, padx=6)
         self._bind_text(ttk.Button(bar1, width=7, command=self._viewer_next),
                         'crop_next').pack(side=tk.LEFT, padx=2)
@@ -285,7 +273,8 @@ class CropWindow(tk.Toplevel):
                             command=self._persist_auto_save),
             'crop_auto_save').pack(side=tk.RIGHT, padx=4)
 
-        # Toolbar row 2: output target / conflict / batch actions
+    def _build_output_bar(self):
+        # Toolbar row 2: output target / conflict
         bar2 = ttk.Frame(self)
         bar2.pack(fill=tk.X, padx=8, pady=(2, 4))
 
@@ -312,13 +301,13 @@ class CropWindow(tk.Toplevel):
         self._cmb_conflict.pack(side=tk.LEFT, padx=2)
         self._cmb_conflict.bind("<<ComboboxSelected>>", self._on_conflict)
 
-        # Viewer area
+    def _build_viewer(self):
         self._viewer = CropperViewer(self)
         self._viewer.pack(fill=tk.BOTH, expand=True, padx=8, pady=2)
         self._viewer.on_region_changed = self._on_region_changed
         self._viewer.on_image_changed = self._on_image_changed
 
-        # Batch action bar
+    def _build_batch_bar(self):
         bar3 = ttk.Frame(self)
         bar3.pack(fill=tk.X, padx=8, pady=(2, 2))
         self._bind_text(ttk.Button(bar3, command=self._apply_all),
@@ -329,18 +318,17 @@ class CropWindow(tk.Toplevel):
             ttk.Button(bar3, command=self._cancel_batch, state="disabled"),
             'btn_cancel')
         self._btn_cancel_batch.pack(side=tk.LEFT, padx=2)
-        self._lbl_rect = ttk.Label(bar3, foreground="#2563EB")
+        self._lbl_rect = ttk.Label(bar3, foreground=FG_ACCENT)
         self._lbl_rect.pack(side=tk.RIGHT, padx=4)
 
-        # Progress
+    def _build_footer(self):
         self._progress = ttk.Progressbar(self, mode="determinate")
         self._progress.pack(fill=tk.X, padx=8)
         self._progress.pack_forget()
 
-        # Mini log
         self._log_text = scrolledtext.ScrolledText(
             self, height=6, wrap=tk.WORD, state="disabled",
-            font=("Consolas", 9), bg="#FAFBFC", fg="#1F2937", relief=tk.FLAT)
+            font=FONT_LOG, bg=BG_LOG, fg=FG_PRIMARY, relief=tk.FLAT)
         self._log_text.pack(fill=tk.X, padx=8, pady=(2, 8))
         for level, color in LEVEL_COLORS.items():
             self._log_text.tag_config(level, foreground=color)
@@ -399,9 +387,7 @@ class CropWindow(tk.Toplevel):
 
     def _refocus(self):
         """Bring this tool window back to front after a native dialog."""
-        self.deiconify()
-        self.lift()
-        self.focus_force()
+        focus_window(self)
 
     def _viewer_prev(self):
         self._viewer.prev_image()
@@ -460,12 +446,10 @@ class CropWindow(tk.Toplevel):
         px, py, pw, ph = region.to_pixels(iw, ih)
 
         if not self._auto_save_var.get():
-            dlg = SaveCropDialog(
+            action, new_dir = SaveCropDialog(
                 self,
                 lang.tr('crop_confirm_msg', path=dest, w=pw, h=ph),
-                lang.tr('crop_confirm_title'))
-            self.wait_window(dlg)
-            action, new_dir = dlg.result or (None, None)
+                lang.tr('crop_confirm_title')).show() or (None, None)
             if action == 'other' and new_dir:
                 self._out_mode.set("custom")
                 self._txt_out_dir.set(new_dir)
@@ -500,10 +484,9 @@ class CropWindow(tk.Toplevel):
             messagebox.showwarning(lang.tr('crop_error_title'),
                                    lang.tr('crop_no_image'), parent=self)
             return
-        dlg = SelectImagesDialog(self, self._viewer.files)
-        self.wait_window(dlg)
-        if dlg.result:
-            self._start_batch(dlg.result)
+        selected = SelectImagesDialog(self, self._viewer.files).show()
+        if selected:
+            self._start_batch(selected)
 
     def _start_batch(self, paths):
         region = self._viewer.region
@@ -539,12 +522,7 @@ class CropWindow(tk.Toplevel):
         self.after(100, self._tick_worker)
 
     def _tick_worker(self):
-        while not self._callback_queue.empty():
-            try:
-                cb = self._callback_queue.get_nowait()
-                cb()
-            except queue.Empty:
-                break
+        drain_callbacks(self._callback_queue)
         if self._worker and not self._worker.is_running():
             self._finish_batch()
         elif self._worker:

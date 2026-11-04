@@ -8,8 +8,8 @@ import os
 import threading
 
 import lang
+from constants import IMAGE_EXTENSIONS
 from yolo_to_json import (
-    DEFAULT_IMAGE_EXTENSIONS,
     batch_convert_yolo_to_labelme,
     find_image_file,
     yolo_to_labelme_json,
@@ -67,7 +67,7 @@ class ConversionWorker:
         image_folder = self._config.get('image_folder', '')
         output_dir = self._config.get('output_dir', '')
         class_names = self._config.get('class_list', ['object'])
-        extensions = self._config.get('extensions', DEFAULT_IMAGE_EXTENSIONS)
+        extensions = self._config.get('extensions', IMAGE_EXTENSIONS)
         conflict = self._config.get('conflict_action', 'overwrite')
 
         if self._canceled:
@@ -96,7 +96,7 @@ class ConversionWorker:
         if os.path.isfile(image_folder):
             image_path = image_folder
         else:
-            extensions = self._config.get('extensions', DEFAULT_IMAGE_EXTENSIONS)
+            extensions = self._config.get('extensions', IMAGE_EXTENSIONS)
             image_path = find_image_file(image_folder, base_name, extensions)
 
         if image_path is None:

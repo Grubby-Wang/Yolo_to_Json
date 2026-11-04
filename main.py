@@ -20,15 +20,16 @@ from converter_worker import ConversionWorker
 from cropper_window import CropWindow
 from annotator_window import AnnotatorWindow
 from class_manager import ClassManagerFrame
-from yolo_to_json import DEFAULT_IMAGE_EXTENSIONS
-from ui_theme import (BG_MAIN, BG_PANEL, BG_INPUT, BG_BUTTON, FG_PRIMARY,
-                      FG_ACCENT, FG_SUCCESS, FG_WARN, FG_ERROR, ACCENT_BLUE,
-                      BORDER, FONT_MONO, FONT_UI, FONT_TITLE, FONT_BTN,
-                      LEVEL_COLORS)
+from constants import IMAGE_EXTENSIONS
+from ui_kit import drain_callbacks
+from ui_theme import (BG_MAIN, BG_PANEL, BG_INPUT, BG_BUTTON, BG_LOG, FG_PRIMARY,
+                      FG_ACCENT, FG_SUCCESS, FG_WARN, FG_ERROR, FG_DISABLED,
+                      ACCENT_BLUE, BORDER, BORDER_STRONG, SEL_BG,
+                      FONT_MONO, FONT_UI, FONT_TITLE, FONT_BTN, LEVEL_COLORS)
 import lang
 
 
-VERSION = "1.3.4.0"
+VERSION = "1.3.4.1"
 
 
 def _resource_path(rel):
@@ -357,7 +358,7 @@ class LogFrame(ttk.LabelFrame):
 
         self._text = scrolledtext.ScrolledText(
             self, wrap=tk.WORD, state="disabled",
-            font=FONT_MONO, bg="#FAFBFC", fg=FG_PRIMARY,
+            font=FONT_MONO, bg=BG_LOG, fg=FG_PRIMARY,
             insertbackground=FG_PRIMARY, relief=tk.FLAT,
             selectbackground=ACCENT_BLUE
         )
@@ -455,18 +456,18 @@ class YoloToJsonApp:
         style.configure("TButton", background=BG_BUTTON, foreground=FG_PRIMARY,
                         borderwidth=1, focusthickness=0, padding=(8, 4))
         style.map("TButton",
-                  background=[("active", "#E5E7EB"), ("disabled", "#F5F6F8")],
-                  foreground=[("disabled", "#9CA3AF")])
+                  background=[("active", BORDER_STRONG), ("disabled", BG_BUTTON)],
+                  foreground=[("disabled", FG_DISABLED)])
         style.configure("TEntry", fieldbackground=BG_INPUT, foreground=FG_PRIMARY,
                         bordercolor=BORDER, padding=4)
-        style.configure("TProgressbar", background=ACCENT_BLUE, troughcolor="#E5E7EB",
+        style.configure("TProgressbar", background=ACCENT_BLUE, troughcolor=BORDER_STRONG,
                         bordercolor=BORDER)
         style.configure("Treeview", background=BG_PANEL, foreground=FG_PRIMARY,
                         fieldbackground=BG_PANEL, bordercolor=BORDER)
-        style.configure("Treeview.Heading", background="#E5E7EB", foreground=FG_PRIMARY,
+        style.configure("Treeview.Heading", background=BORDER_STRONG, foreground=FG_PRIMARY,
                         font=FONT_TITLE)
         style.map("Treeview",
-                  background=[("selected", "#DBEAFE")],
+                  background=[("selected", SEL_BG)],
                   foreground=[("selected", FG_PRIMARY)])
         style.configure("TRadiobutton", background=BG_PANEL, foreground=FG_PRIMARY)
         style.map("TRadiobutton",
@@ -526,32 +527,48 @@ class YoloToJsonApp:
                                  font=FONT_UI, tearoff=0)
         self.root.configure(menu=self._menubar)
 
-        self._menu_file = tk.Menu(self._menubar, tearoff=0, bg=BG_PANEL, fg=FG_PRIMARY,
-                                   activebackground=ACCENT_BLUE)
-        self._menu_file.add_command(command=self._on_close, accelerator="Alt+F4")
-        self._menubar.add_cascade(menu=self._menu_file)
+        style = dict(tearoff=0, bg=BG_PANEL, fg=FG_PRIMARY,
+                     activebackground=ACCENT_BLUE)
+        self._menu_file = tk.Menu(self._menubar, **style)
+        self._menu_tools = tk.Menu(self._menubar, **style)
+        self._menu_view = tk.Menu(self._menubar, **style)
+        self._menu_lang = tk.Menu(self._menubar, **style)
+        self._menu_help = tk.Menu(self._menubar, **style)
+        self._build_menu()
 
-        self._menu_tools = tk.Menu(self._menubar, tearoff=0, bg=BG_PANEL, fg=FG_PRIMARY,
-                                    activebackground=ACCENT_BLUE)
-        self._menu_tools.add_command(command=self._open_cropper)
-        self._menu_tools.add_command(command=self._open_annotator)
-        self._menubar.add_cascade(menu=self._menu_tools)
+    def _build_menu(self):
+        """(Re)build every menu — the only place menu items are defined.
 
-        self._menu_view = tk.Menu(self._menubar, tearoff=0, bg=BG_PANEL, fg=FG_PRIMARY,
-                                   activebackground=ACCENT_BLUE)
-        self._menu_view.add_command(command=self._log_panel.clear)
-        self._menubar.add_cascade(menu=self._menu_view)
+        Called once at startup and again on every language switch, so there is
+        no second copy of the structure to keep in sync.
+        """
+        for menu in (self._menu_file, self._menu_tools, self._menu_view,
+                     self._menu_lang, self._menu_help):
+            menu.delete(0, tk.END)
+        self._menubar.delete(0, tk.END)
 
-        self._menu_lang = tk.Menu(self._menubar, tearoff=0, bg=BG_PANEL, fg=FG_PRIMARY,
-                                   activebackground=ACCENT_BLUE)
-        self._menu_lang.add_command(label="中文", command=lambda: self._switch_language('zh'))
-        self._menu_lang.add_command(label="English", command=lambda: self._switch_language('en'))
-        self._menubar.add_cascade(menu=self._menu_lang)
+        self._menu_file.add_command(label=lang.tr('menu_exit'),
+                                    command=self._on_close, accelerator="Alt+F4")
+        self._menubar.add_cascade(label=lang.tr('menu_file'), menu=self._menu_file)
 
-        self._menu_help = tk.Menu(self._menubar, tearoff=0, bg=BG_PANEL, fg=FG_PRIMARY,
-                                   activebackground=ACCENT_BLUE)
-        self._menu_help.add_command(command=self._about)
-        self._menubar.add_cascade(menu=self._menu_help)
+        self._menu_tools.add_command(label=lang.tr('menu_crop_tool'),
+                                     command=self._open_cropper)
+        self._menu_tools.add_command(label=lang.tr('menu_annot_tool'),
+                                     command=self._open_annotator)
+        self._menubar.add_cascade(label=lang.tr('menu_tools'), menu=self._menu_tools)
+
+        self._menu_view.add_command(label=lang.tr('menu_clear_log'),
+                                    command=self._log_panel.clear)
+        self._menubar.add_cascade(label=lang.tr('menu_view'), menu=self._menu_view)
+
+        self._menu_lang.add_command(label=lang.tr('lang_zh'),
+                                    command=lambda: self._switch_language('zh'))
+        self._menu_lang.add_command(label=lang.tr('lang_en'),
+                                    command=lambda: self._switch_language('en'))
+        self._menubar.add_cascade(label=lang.tr('menu_language'), menu=self._menu_lang)
+
+        self._menu_help.add_command(label=lang.tr('menu_about'), command=self._about)
+        self._menubar.add_cascade(label=lang.tr('menu_help'), menu=self._menu_help)
 
     def _switch_language(self, code):
         lang.set_language(code)
@@ -564,36 +581,7 @@ class YoloToJsonApp:
         self.root.title(lang.tr('app_title') + f" v{VERSION}")
         self._status_var.set(lang.tr('statusbar_ready'))
 
-        # Rebuild menus (need to tear down and recreate)
-        self._menubar.delete(0, tk.END)
-        self._menu_file.delete(0, tk.END)
-        self._menu_tools.delete(0, tk.END)
-        self._menu_view.delete(0, tk.END)
-        self._menu_lang.delete(0, tk.END)
-        self._menu_help.delete(0, tk.END)
-
-        self._menu_file.add_command(label=lang.tr('menu_exit'),
-                                     command=self._on_close, accelerator="Alt+F4")
-        self._menubar.add_cascade(label=lang.tr('menu_file'), menu=self._menu_file)
-
-        self._menu_tools.add_command(label=lang.tr('menu_crop_tool'),
-                                      command=self._open_cropper)
-        self._menu_tools.add_command(label=lang.tr('menu_annot_tool'),
-                                      command=self._open_annotator)
-        self._menubar.add_cascade(label=lang.tr('menu_tools'), menu=self._menu_tools)
-
-        self._menu_view.add_command(label=lang.tr('menu_clear_log'),
-                                     command=self._log_panel.clear)
-        self._menubar.add_cascade(label=lang.tr('menu_view'), menu=self._menu_view)
-
-        self._menu_lang.add_command(label=lang.tr('lang_zh'),
-                                     command=lambda: self._switch_language('zh'))
-        self._menu_lang.add_command(label=lang.tr('lang_en'),
-                                     command=lambda: self._switch_language('en'))
-        self._menubar.add_cascade(label=lang.tr('menu_language'), menu=self._menu_lang)
-
-        self._menu_help.add_command(label=lang.tr('menu_about'), command=self._about)
-        self._menubar.add_cascade(label=lang.tr('menu_help'), menu=self._menu_help)
+        self._build_menu()
 
         # Refresh all GUI panels
         self._file_panel._refresh_texts()
@@ -643,14 +631,7 @@ class YoloToJsonApp:
             self._status_var.set(lang.tr('statusbar_canceling'))
 
     def _tick_worker(self):
-        # Drain progress/log callbacks onto main thread
-        while not self._callback_queue.empty():
-            try:
-                cb = self._callback_queue.get_nowait()
-                cb()
-            except queue.Empty:
-                break
-
+        drain_callbacks(self._callback_queue)   # progress/log → UI thread
         if not self._worker or not self._worker.is_running():
             self._finish_conversion()
             return
@@ -658,13 +639,7 @@ class YoloToJsonApp:
         self.root.after(100, self._tick_worker)
 
     def _finish_conversion(self):
-        # Drain any remaining callbacks
-        while not self._callback_queue.empty():
-            try:
-                cb = self._callback_queue.get_nowait()
-                cb()
-            except queue.Empty:
-                break
+        drain_callbacks(self._callback_queue)
 
         # Reset ALL panels to enabled — called on main thread, guaranteed
         self._conv_panel.set_idle()
@@ -673,50 +648,55 @@ class YoloToJsonApp:
         self._output_panel.set_enabled(True)
 
         if self._last_error:
-            self._conv_panel.set_idle()
-            self.log("error", self._last_error)
-            self._status_var.set(lang.tr('statusbar_error'))
-            messagebox.showerror(lang.tr('error_title'), self._last_error)
+            self._finish_with_error(self._last_error)
         elif self._last_result:
-            r = self._last_result
-            if r.get('canceled'):
-                done = (r.get('success', 0) + r.get('failed', 0)
-                        + r.get('skipped', 0))
-                self._conv_panel.set_canceled(r.get('success', 0), r.get('total', 0))
-                self.log("warn",
-                    lang.tr('log_canceled',
-                        success=r.get('success', 0),
-                        failed=r.get('failed', 0),
-                        skipped=r.get('skipped', 0),
-                        done=done,
-                        total=r.get('total', 0)))
-                self._status_var.set(lang.tr('statusbar_canceled',
-                    success=r.get('success', 0), total=r.get('total', 0)))
+            if self._last_result.get('canceled'):
+                self._finish_canceled(self._last_result)
             else:
-                self._conv_panel.set_completed(r.get('success', 0), r.get('total', 0))
-                self.log("info",
-                    lang.tr('log_complete',
-                        success=r.get('success', 0),
-                        failed=r.get('failed', 0),
-                        skipped=r.get('skipped', 0),
-                        total=r.get('total', 0)))
-                self._status_var.set(lang.tr('statusbar_done',
-                    success=r.get('success', 0), total=r.get('total', 0)))
-                errors = r.get('errors', [])
-                if errors:
-                    messagebox.showinfo(
-                        lang.tr('complete_title'),
-                        lang.tr('complete_msg',
-                            success=r.get('success', 0),
-                            failed=r.get('failed', 0),
-                            skipped=r.get('skipped', 0),
-                            nerr=len(errors)))
+                self._finish_completed(self._last_result)
         else:
-            self._conv_panel.set_idle()
             self._status_var.set(lang.tr('statusbar_ready'))
 
         self._worker = None
         self._save_settings()
+
+    def _finish_with_error(self, message):
+        self.log("error", message)
+        self._status_var.set(lang.tr('statusbar_error'))
+        messagebox.showerror(lang.tr('error_title'), message)
+
+    def _finish_canceled(self, r):
+        done = r.get('success', 0) + r.get('failed', 0) + r.get('skipped', 0)
+        self._conv_panel.set_canceled(r.get('success', 0), r.get('total', 0))
+        self.log("warn", lang.tr('log_canceled',
+                                 success=r.get('success', 0),
+                                 failed=r.get('failed', 0),
+                                 skipped=r.get('skipped', 0),
+                                 done=done,
+                                 total=r.get('total', 0)))
+        self._status_var.set(lang.tr('statusbar_canceled',
+                                     success=r.get('success', 0),
+                                     total=r.get('total', 0)))
+
+    def _finish_completed(self, r):
+        self._conv_panel.set_completed(r.get('success', 0), r.get('total', 0))
+        self.log("info", lang.tr('log_complete',
+                                 success=r.get('success', 0),
+                                 failed=r.get('failed', 0),
+                                 skipped=r.get('skipped', 0),
+                                 total=r.get('total', 0)))
+        self._status_var.set(lang.tr('statusbar_done',
+                                     success=r.get('success', 0),
+                                     total=r.get('total', 0)))
+        errors = r.get('errors', [])
+        if errors:
+            messagebox.showinfo(
+                lang.tr('complete_title'),
+                lang.tr('complete_msg',
+                        success=r.get('success', 0),
+                        failed=r.get('failed', 0),
+                        skipped=r.get('skipped', 0),
+                        nerr=len(errors)))
 
     def _on_progress(self, current, total):
         self._callback_queue.put(lambda c=current, t=total: self._conv_panel.update_progress(c, t))
@@ -740,7 +720,7 @@ class YoloToJsonApp:
             'output_dir': self._output_panel.get_config()['output_dir'],
             'conflict_action': self._output_panel.get_config()['conflict_action'],
             'class_list': self._class_panel.get_class_list(),
-            'extensions': DEFAULT_IMAGE_EXTENSIONS,
+            'extensions': IMAGE_EXTENSIONS,
         }
 
     def _validate(self, config):

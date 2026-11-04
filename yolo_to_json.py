@@ -9,11 +9,10 @@ import os
 import json
 from PIL import Image
 
+from constants import IMAGE_EXTENSIONS
+
 import lang
 
-
-# Single source of truth for supported image extensions (GUI and worker use this too)
-DEFAULT_IMAGE_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.bmp', '.tiff', '.tif']
 
 # file status → (log level, lang key), used when a log_callback is given
 _FILE_STATUS_LOG = {
@@ -46,9 +45,11 @@ def yolo_to_labelme_json(yolo_file_path, image_path, output_json_path, class_nam
         return False
 
     try:
-        with open(yolo_file_path, 'r') as f:
+        # Label files are numeric; undecodable bytes must not abort the run
+        # (they simply make that line fail to parse and be skipped).
+        with open(yolo_file_path, 'r', encoding='utf-8', errors='replace') as f:
             lines = f.readlines()
-    except Exception:
+    except OSError:
         return False
 
     shapes = []
@@ -107,7 +108,7 @@ def yolo_to_labelme_json(yolo_file_path, image_path, output_json_path, class_nam
 def find_image_file(image_folder, base_name, image_extensions=None):
     """Case-insensitive lookup of `<base_name><ext>` inside image_folder."""
     if image_extensions is None:
-        image_extensions = DEFAULT_IMAGE_EXTENSIONS
+        image_extensions = IMAGE_EXTENSIONS
     if not os.path.isdir(image_folder):
         return None
     allowed = {ext.lower() for ext in image_extensions}
@@ -150,7 +151,7 @@ def batch_convert_yolo_to_labelme(
         dict with keys: total, success, failed, skipped, canceled, errors (list).
     """
     if image_extensions is None:
-        image_extensions = DEFAULT_IMAGE_EXTENSIONS
+        image_extensions = IMAGE_EXTENSIONS
 
     result = {'total': 0, 'success': 0, 'failed': 0, 'skipped': 0,
               'canceled': False, 'errors': []}
@@ -197,9 +198,10 @@ def batch_convert_yolo_to_labelme(
         elif log_callback:
             level, key = _FILE_STATUS_LOG[status]
             log_callback(level, lang.tr(key, base=base_name))
-        else:
-            _, key = _FILE_STATUS_LOG[status]
-            result['errors'].append(lang.tr(key, base=base_name))
+        elif status == 'failed':
+            # 'errors' must only ever hold failures, not progress messages:
+            # callers use len(errors) to decide whether to warn the user.
+            result['errors'].append(lang.tr('log_failed', base=base_name))
 
     for idx, fname in enumerate(yolo_files):
         if cancel_check and cancel_check():

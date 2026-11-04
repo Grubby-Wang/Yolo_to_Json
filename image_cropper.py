@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 
 from PIL import Image
 
+from constants import IMAGE_EXTENSIONS
 import lang
 
 
@@ -146,7 +147,7 @@ def batch_crop(image_paths, region, output_dir=None, conflict='overwrite',
 def load_image_paths(folder, extensions=None):
     """All image files in folder (case-insensitive extensions), sorted."""
     if extensions is None:
-        extensions = ['.jpg', '.jpeg', '.png', '.bmp', '.tiff', '.tif']
+        extensions = IMAGE_EXTENSIONS
     allowed = {ext.lower() for ext in extensions}
     try:
         names = os.listdir(folder)

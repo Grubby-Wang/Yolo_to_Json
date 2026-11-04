@@ -17,6 +17,8 @@ a = Analysis(
         'PIL',
         'PIL.Image',
         'PIL.ImageTk',
+        'constants',
+        'ui_kit',
         'yolo_to_json',
         'settings_manager',
         'converter_worker',

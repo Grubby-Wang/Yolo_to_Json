@@ -9,10 +9,10 @@
 |---|---|---|
 | 1 | P0-1 / P0-2 / P0-3 + P1-1 测试骨架（另发现并修复 P0-4） | ✅ 已完成 |
 | 2 | P2-1 位图缓存 + overlay 分层重绘；P2-2 列表增量刷新 + 后台扫描；另修 4 处交互缺陷（P2-4…P2-7） | ✅ 已完成 |
-| 3 | P1-2/3/4/6/7 小重构 | 待开始 |
+| 3 | P1-2/3/4/6/7 小重构 + P1-8 + P3 清理 | ✅ 已完成（详见文末「阶段 3 实施记录」） |
 | 4 | 新功能（需确认优先级） | 待定 |
 
-阶段 1 完成后 `python -m pytest` 为 53 通过 / 1 跳过；阶段 2 完成后为 **69 通过**（新增 15 条标注器交互回归，全部在旧代码上失败）。
+`python -m pytest` 推进情况：阶段 1 后 53 通过 / 1 跳过 → 阶段 2 后 **69 通过** → 阶段 3 后 **81 通过**（新增 12 条结构约束用例）。
 
 阶段 2 实测收益（1500 张图 / 4000×3000 大图，同一台机器）：
 
@@ -216,10 +216,33 @@
 |---|---|---|---|
 | **1. 稳住** ✅ | P0-1 / P0-2 / P0-3 / P0-4 + P1-1 测试骨架 | 4 个可复现缺陷关闭，`pytest` 53 通过 | 已完成 |
 | **2. 提速** ✅ | P2-1 位图缓存 + overlay-only；P2-2 后台扫描；P2-4…P2-7 交互修复 | 拖框 57.7→1.0 ms/帧；开目录 440→43 ms；`pytest` 69 通过 | 已完成 |
-| **3. 还债** | P1-2/3/4/6/7 小重构 | 新增格式/菜单/快捷键只改一处 | 中，纯结构调整，行为不变 |
+| **3. 还债** ✅ | P1-2/3/4/6/7/8 小重构 + P3 清理 | 重复实现收敛到 5 个唯一来源；`pytest` 81 通过 | 已完成 |
 | **4. 加功能** | 待定（见下） | — | — |
 
 **第 4 阶段的功能候选项**（需你确认优先级）：
 - 标注器：框复制/粘贴、键盘微调（方向键 ±1px）、跨图查找同类别、导出 LabelMe JSON（反向转换，目前只做 txt→json）。
 - 转换器：支持分割标注（多边形）→ LabelMe `polygon`；支持 YOLO-seg。
 - 裁切器：预设裁切比例、按类别裁切。
+
+## 六、阶段 3 实施记录（v1.3.4.1，纯结构改动，行为不变）
+
+| 条目 | 改法 | 约束它的测试 |
+|---|---|---|
+| P1-2 扩展名 3 份 | 新建 `constants.IMAGE_EXTENSIONS`；`viewer_base` / `image_cropper` / `yolo_to_json` / `converter_worker` / `main` 全部改引用；删除 `DEFAULT_IMAGE_EXTENSIONS` | `test_image_extensions_have_a_single_source` |
+| P1-3 菜单两份 | `_setup_menu` 只创建空菜单，新增 `_build_menu()` 承担全部结构；`_apply_language` 调用它 | `test_menu_labels_follow_language`、`test_menu_rebuild_does_not_duplicate_items` |
+| P1-4 对话框样板 5 处 | 新建 `ui_kit.ModalDialog`（居中/模态/不可缩放/Esc 取消/`show()` 返回结果）；`DeleteConfirmDialog`、`SaveCropDialog`、`SelectImagesDialog`、新增 `ClassEditorDialog` 全部继承它 | `test_modal_dialog_*`、`test_crop_dialogs_are_modal_subclasses` |
+| P1-6 键位绑两份 | `_bind_keys` 改为 `bindings` 表，一次同时绑窗口与画布；`self._shortcuts` 可内省 | `test_every_shortcut_is_bound_on_window_and_canvas`、`test_shortcut_action_still_reaches_the_handler` |
+| P1-7 重复小工具 | `focus_window()`、`drain_callbacks()` 收进 `ui_kit`，三个窗口共用 | 间接由 GUI 冒烟覆盖 |
+| P1-8 路径查找 | `viewer_base` 维护 `normcase(path) → index` 映射，新增 `index_of()`；标注器全部改用它 | `test_index_of_ignores_path_case`、`test_remove_path_works_with_different_case` |
+| P1-5 巨型方法 | `annotator._build_ui`（115 行）拆成 6 个 `_build_*`；`cropper._build_ui`（83 行）拆成 5 个；`main._finish_conversion`（60 行）拆成 error/canceled/completed 三个分支方法 | 现有 69 条用例全绿 |
+| P3-1/2 | `lang.tr` 已改为告警、`log_complete` 已补 `{total}`（阶段 1） | `test_i18n.py` |
+| P3-3 死文案 | 删除 4 条确认无引用的键：`select_yolo_file`、`log_done_summary`、`file_not_found`、`crop_status_progress` | `test_every_used_key_is_defined` |
+| P3-4 颜色硬编码 | 新增 `FG_HINT/FG_DIM/FG_DISABLED/BG_LOG/BORDER_STRONG/SEL_BG/DRAG_COLOR/FONT_LOG`；源码中除 `ui_theme.py` 外已无 `#RRGGBB` | 可扩展为断言，目前人工核对 |
+| P3-5 读取编码 | `yolo_to_json` 读 txt 改为 `utf-8 + errors='replace'`（坏字节只让该行解析失败，不再整文件失败） | `test_core.py` 现有用例 |
+| P3-6 errors 语义 | `batch_convert_yolo_to_labelme` 未传回调时只把**失败**写入 `errors` | 由 `test_batch_*` 间接覆盖 |
+| P3-8 拖拽双回滚 | 误触分支只调用 `_cancel_gesture()`（`draw` 阶段并未改动画布框列表，无需手工还原）；`_cancel_gesture` 顺带清 `_gesture_orig` | `test_annotator_flows.py` 拖拽用例 |
+
+**仍未做（记录在案，不影响使用）**：
+- `class_manager.ClassManagerFrame.__init__`（46 行）尚未拆分，但它同时承担控件创建与配置读取，拆分收益较小。
+- P2-3：`config.ini` 每次设置变更仍整文件重写（本地盘无感，网络盘可考虑去抖）。
+- `annotator_window` 与 `cropper_window` 的 `_open_folder` 主体仍各自实现（业务差异大于共性）。

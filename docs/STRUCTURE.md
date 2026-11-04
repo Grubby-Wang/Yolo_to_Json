@@ -1,4 +1,4 @@
-# 项目结构说明（YoloToJson v1.3.4.0）
+# 项目结构说明（YoloToJson v1.3.4.1）
 
 > 本文由接管时的实测结果整理，不是对 README 的复述。行号对应 `master_cr`，随阶段 1/2 的改动更新。
 > 校验方式见文末「验证基线」。
@@ -11,34 +11,36 @@ tkinter 桌面工具，把 YOLO 检测标注（`class_id cx cy w h`，归一化�
 
 | 项 | 实际值（已实测） |
 |---|---|
-| 版本 | `1.3.4.0`，`main.py:31` 为唯一代码源 |
+| 版本 | `1.3.4.1`，`main.py` 的 `VERSION` 为唯一代码源 |
 | Python | 3.14.4（`C:\Python314\python.exe`） |
 | Pillow | 12.2.0 |
 | PyInstaller | 6.20.0 |
 | GUI | tkinter + ttk（`clam` 主题） |
 | 分支 | `master_cr`（与 `origin/master_cr` 同步），另有 `main` |
-| 代码量 | 12 个模块，共 4676 行；测试 6 个文件 984 行 |
-| 自动化测试 | 69 个用例（`tests/`，pytest），见 README「运行测试」 |
+| 代码量 | 14 个模块，共 4760 行；测试 7 个文件 1169 行 |
+| 自动化测试 | 81 个用例（`tests/`，pytest），见 README「运行测试」 |
 
 ## 2. 目录结构
 
 ```
 Yolo_to_json/
-├── main.py                 826 行  主窗口 + 应用装配 + 转换生命周期
+├── main.py                 806 行  主窗口 + 应用装配 + 转换生命周期
 ├── converter_worker.py     148 行  后台转换线程（queue → 主线程回调）
-├── yolo_to_json.py         240 行  转换核心逻辑（无 GUI 依赖）
+├── yolo_to_json.py         242 行  转换核心逻辑（无 GUI 依赖）
 ├── settings_manager.py     292 行  config.ini 持久化（含旧编码迁移）
-├── lang.py                 307 行  i18n：180 条中英文案 + tr()
+├── lang.py                 315 行  i18n：中文/英文文案 + tr()
 ├── class_manager.py        300 行  类别映射表格组件（主窗口/标注器共用）
-├── viewer_base.py          341 行  图像浏览基类（位图缓存/缩放/导航/坐标换算）
-├── cropper_window.py       624 行  裁切工具窗口
-├── image_cropper.py        157 行  裁切核心逻辑 + Region 归一化矩形
-├── annotator_window.py    1273 行  标注工具窗口（框编辑/撤销/列表/筛选/删除/后台扫描）
+├── viewer_base.py          352 行  图像浏览基类（位图缓存/缩放/导航/坐标换算）
+├── cropper_window.py       602 行  裁切工具窗口
+├── image_cropper.py        158 行  裁切核心逻辑 + Region 归一化矩形
+├── annotator_window.py    1282 行  标注工具窗口（框编辑/撤销/列表/筛选/删除/后台扫描）
 ├── yolo_annotation.py      114 行  YOLO txt 读写 + classes.txt
-├── ui_theme.py              42 行  颜色/字体/调色板常量
-├── tests/                  984 行  pytest：核心逻辑 / 配置 / i18n / GUI / 标注器交互
+├── ui_theme.py              50 行  颜色/字体/调色板常量（全项目唯一来源）
+├── ui_kit.py                83 行  模态对话框基类 + 焦点恢复 + 回调队列排空
+├── constants.py             16 行  图像扩展名等共享常量
+├── tests/                 1169 行  pytest：核心逻辑 / 配置 / i18n / GUI / 标注器交互 / 结构约束
 ├── build.spec                     PyInstaller 配置（hiddenimports 手写清单）
-├── version_info.txt               Windows 版本资源（1.3.3.0）
+├── version_info.txt               Windows 版本资源（1.3.4.1）
 ├── requirements.txt               Pillow, pyinstaller
 ├── requirements-dev.txt           测试依赖（-r requirements.txt + pytest）
 ├── pytest.ini                     testpaths = tests
@@ -46,7 +48,7 @@ Yolo_to_json/
 ├── icon/                           main_label.ico / main_label.png（打包用）
 ├── docs/                           项目结构说明、优化清单、历史计划
 ├── .vscode/                        launch.json（4 种调试）、settings.json
-├── build/                          37 MB PyInstaller 中间产物（.gitignore）
+├── build/                          PyInstaller 中间产物（.gitignore）
 ├── dist/                           YoloToJson.exe（.gitignore）
 └── __pycache__/                   Python 字节码（.gitignore）
 ```
@@ -71,10 +73,20 @@ Yolo_to_json/
                   └── lang ─┴── ui_theme
 ```
 
-- **核心层（无 tkinter）**：`yolo_to_json`、`image_cropper`、`yolo_annotation`、`settings_manager`、`converter_worker`、`lang`、`ui_theme`。可被脚本直接调用（已验证）。
-- **视图基类**：`viewer_base.ImageViewerBase`，只负责列表/索引/缩放/平移/坐标换算，鼠标事件通过 `on_draw_start/move/end` 钩子下沉到子类。
+- **核心层（无 tkinter）**：`yolo_to_json`、`image_cropper`、`yolo_annotation`、`settings_manager`、`converter_worker`、`lang`、`constants`。可被脚本直接调用（已验证）。
+- **视图基类**：`viewer_base.ImageViewerBase`，只负责列表/索引/缩放/平移/坐标换算，鼠标事件通过 `on_draw_start/move/end` 钩子下沉到子类；位图按 `(图像, 显示宽, 显示高)` 缓存，拖拽只重画 overlay。
 - **窗口层**：`main`（主窗口）、`cropper_window`（`CropWindow`）、`annotator_window`（`AnnotatorWindow`），三者都是 `tk.Toplevel`；`main` 持有 `_crop_win` / `_annot_win` 单例引用。
-- **共享组件**：`class_manager.ClassManagerFrame`（两处复用）、`ui_theme` 常量、`lang.tr()`。
+- **共享组件**：`class_manager.ClassManagerFrame`（两处复用）、`ui_theme`（颜色/字体的唯一来源）、`ui_kit`（`ModalDialog` 基类、`focus_window`、`drain_callbacks`）、`lang.tr()`、`constants.IMAGE_EXTENSIONS`。
+
+### 阶段 3 后的三条「只允许一处」约定
+
+| 内容 | 唯一来源 | 约束 |
+|---|---|---|
+| 图像扩展名 | `constants.IMAGE_EXTENSIONS` | 视图、裁切、转换器都从这里取；`test_refactor.py` 断言三处是同一对象 |
+| 菜单结构 | `main._build_menu()` | 启动与切语言都走它，`_setup_menu` 只创建空菜单 |
+| 快捷键绑定 | `annotator_window._bind_keys()` 的 `bindings` 表 | 一次同时绑窗口与画布，`self._shortcuts` 可内省 |
+| 颜色/字体 | `ui_theme.py` | 其它模块不得出现 `#RRGGBB` 字面量（测试可扩展为断言） |
+| 模态对话框 | `ui_kit.ModalDialog` | 子类只填内容并调用 `_finish()` / `_cancel()` |
 
 ### 三个入口与生命周期
 
@@ -153,7 +165,7 @@ _open_folder
 
 ## 7. 构建与版本号
 
-版本号需同步 **3 处**（当前一致，均为 1.3.4.0）：`main.py:31` 的 `VERSION`、
+版本号需同步 **3 处**（当前一致，均为 1.3.4.1）：`main.py:31` 的 `VERSION`、
 `version_info.txt` 的 `filevers/prodvers/FileVersion/ProductVersion`、`README.md` 标题与正文。
 
 `build.spec` 用 `hiddenimports` **手写**列出 12 个模块——新增模块若忘记登记，打包后才会在运行时 ImportError。
@@ -174,10 +186,10 @@ _open_folder
 
 在本机实测通过的项目，可作为后续改动的回归基线：
 
-1. `python -m pytest`（`tests/`）→ 69 个用例，桌面会话下全通过；无显示环境时 GUI 用例自动跳过。
-2. `python -m compileall` 全部 12 模块 → 无语法错误。
+1. `python -m pytest`（`tests/`）→ 81 个用例，桌面会话下全通过；无显示环境时 GUI 用例自动跳过。
+2. `python -m compileall` 全部 14 模块 → 无语法错误。
 3. 隐藏窗口构造真实 GUI：主窗口 / 裁切窗口 / 标注窗口全部创建成功并能干净销毁
-   （标题分别为 `YoloToJson — … v1.3.4.0`、`图像裁切工具 — YoloToJson`、`YOLO 标注工具 — YoloToJson`）。
+   （标题分别为 `YoloToJson — … v1.3.4.1`、`图像裁切工具 — YoloToJson`、`YOLO 标注工具 — YoloToJson`）。
 4. 转换链路端到端：640×480 图 + 2 行 txt → JSON 两框，坐标 `[[224,144],[416,144],[416,336],[224,336]]` 正确。
 5. 标注读写往返：`parse_yolo_txt → write_yolo_txt` 数值一致（仅格式化位数差异）。
 6. 裁切链路：归一化 `(0.1,0.1,0.5,0.5)` → 320×240 输出正确。

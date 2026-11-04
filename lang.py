@@ -106,7 +106,6 @@ STRINGS = {
     'yolo_source':     {'zh': 'YOLO .txt 源文件:', 'en': 'YOLO .txt Source:'},
     'browse':          {'zh': '浏览...', 'en': 'Browse...'},
     'image_dir':       {'zh': '图像文件夹:', 'en': 'Image Directory:'},
-    'select_yolo_file': {'zh': '选择YOLO .txt文件', 'en': 'Select YOLO .txt File'},
     'select_yolo_folder': {'zh': '选择包含YOLO .txt文件的文件夹', 'en': 'Select Folder with YOLO .txt Files'},
     'select_image_folder': {'zh': '选择图像文件夹', 'en': 'Select Image Directory'},
     'yolo_file_filter': {'zh': 'YOLO文件 (*.txt)', 'en': 'YOLO Files (*.txt)'},
@@ -167,7 +166,6 @@ STRINGS = {
     'log_cancel_req':  {'zh': '已请求取消...', 'en': 'Cancellation requested...'},
     'log_no_txt':      {'zh': '在 {path} 中未找到 .txt 文件', 'en': 'No .txt files found in {path}'},
     'log_input_missing': {'zh': '输入文件夹不存在: {path}', 'en': 'Input folder does not exist: {path}'},
-    'log_done_summary':  {'zh': '完成。成功 {success}，失败 {failed}，跳过 {skipped}（共 {total} 个文件）', 'en': 'Done. {success} success, {failed} failed, {skipped} skipped (of {total} total)'},
 
     # ── Validation ──
     'val_select_file_or_folder': {'zh': '请选择YOLO .txt文件或文件夹。', 'en': 'Please select a YOLO .txt file or folder.'},
@@ -187,7 +185,6 @@ STRINGS = {
     'no_input_path':   {'zh': '未指定输入路径。', 'en': 'No input path specified.'},
     'no_output_path':  {'zh': '未指定输出文件夹。', 'en': 'No output directory specified.'},
     'no_match_image':  {'zh': '未找到与 {base}.txt 匹配的图像文件', 'en': 'No matching image found for {base}.txt'},
-    'file_not_found':  {'zh': '文件未找到: {path}', 'en': 'File not found: {path}'},
 
     # ── CSV dialogs ──
     'csv_filter':      {'zh': 'CSV文件 (*.csv)', 'en': 'CSV Files (*.csv)'},
@@ -233,7 +230,6 @@ STRINGS = {
     'crop_rect_lbl':    {'zh': '裁切框:', 'en': 'Crop rect:'},
     'crop_rect_none':   {'zh': '未绘制', 'en': 'none'},
     'crop_status_save': {'zh': '已保存: {path}', 'en': 'Saved: {path}'},
-    'crop_status_progress': {'zh': '正在批量裁切 {current}/{total}...', 'en': 'Batch cropping {current}/{total}...'},
     'crop_batch_start': {'zh': '开始批量裁切 {n} 张 → {path}', 'en': 'Batch cropping {n} image(s) → {path}'},
     'crop_dir_source':  {'zh': '原图所在文件夹', 'en': 'source folders'},
     'crop_done':        {'zh': '已裁切: {base}', 'en': 'Cropped: {base}'},
