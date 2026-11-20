@@ -1,4 +1,4 @@
-# 项目结构说明（YoloToJson v1.3.6.0）
+# 项目结构说明（YoloToJson v1.3.6.1）
 
 > 本文由接管时的实测结果整理，不是对 README 的复述。行号对应 `master_cr`，随阶段 1/2 的改动更新。
 > 校验方式见文末「验证基线」。
@@ -11,14 +11,14 @@ tkinter 桌面工具，把 YOLO 检测标注（`class_id cx cy w h`，归一化�
 
 | 项 | 实际值（已实测） |
 |---|---|
-| 版本 | `1.3.6.0`，`main.py` 的 `VERSION` 为唯一代码源 |
+| 版本 | `1.3.6.1`，`main.py` 的 `VERSION` 为唯一代码源 |
 | Python | 3.14.4（`C:\Python314\python.exe`） |
 | Pillow | 12.2.0 |
 | PyInstaller | 6.20.0 |
 | GUI | tkinter + ttk（`clam` 主题） |
 | 分支 | `master_cr`（与 `origin/master_cr` 同步），另有 `main` |
 | 代码量 | 14 个模块，共 4760 行；测试 7 个文件 1169 行 |
-| 自动化测试 | 93 个用例（`tests/`，pytest），见 README「运行测试」 |
+| 自动化测试 | 98 个用例（`tests/`，pytest），见 README「运行测试」 |
 
 ## 2. 目录结构
 
@@ -40,7 +40,7 @@ Yolo_to_json/
 ├── constants.py             16 行  图像扩展名等共享常量
 ├── tests/                 1169 行  pytest：核心逻辑 / 配置 / i18n / GUI / 标注器交互 / 结构约束
 ├── build.spec                     PyInstaller 配置（hiddenimports 手写清单）
-├── version_info.txt               Windows 版本资源（1.3.6.0）
+├── version_info.txt               Windows 版本资源（1.3.6.1）
 ├── requirements.txt               Pillow, pyinstaller
 ├── requirements-dev.txt           测试依赖（-r requirements.txt + pytest）
 ├── pytest.ini                     testpaths = tests
@@ -170,7 +170,7 @@ _open_folder
 
 ## 7. 构建与版本号
 
-版本号需同步 **3 处**（当前一致，均为 1.3.6.0）：`main.py:31` 的 `VERSION`、
+版本号需同步 **3 处**（当前一致，均为 1.3.6.1）：`main.py:31` 的 `VERSION`、
 `version_info.txt` 的 `filevers/prodvers/FileVersion/ProductVersion`、`README.md` 标题与正文。
 
 `build.spec` 用 `hiddenimports` **手写**列出 12 个模块——新增模块若忘记登记，打包后才会在运行时 ImportError。
@@ -191,10 +191,10 @@ _open_folder
 
 在本机实测通过的项目，可作为后续改动的回归基线：
 
-1. `python -m pytest`（`tests/`）→ 93 个用例，桌面会话下全通过；无显示环境时 GUI 用例自动跳过。
+1. `python -m pytest`（`tests/`）→ 98 个用例，桌面会话下全通过；无显示环境时 GUI 用例自动跳过。
 2. `python -m compileall` 全部 14 模块 → 无语法错误。
 3. 隐藏窗口构造真实 GUI：主窗口 / 裁切窗口 / 标注窗口全部创建成功并能干净销毁
-   （标题分别为 `YoloToJson — … v1.3.6.0`、`图像裁切工具 — YoloToJson`、`YOLO 标注工具 — YoloToJson`）。
+   （标题分别为 `YoloToJson — … v1.3.6.1`、`图像裁切工具 — YoloToJson`、`YOLO 标注工具 — YoloToJson`）。
 4. 转换链路端到端：640×480 图 + 2 行 txt → JSON 两框，坐标 `[[224,144],[416,144],[416,336],[224,336]]` 正确。
 5. 标注读写往返：`parse_yolo_txt → write_yolo_txt` 数值一致（仅格式化位数差异）。
 6. 裁切链路：归一化 `(0.1,0.1,0.5,0.5)` → 320×240 输出正确。

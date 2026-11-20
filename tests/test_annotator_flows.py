@@ -534,3 +534,88 @@ def test_new_class_is_persisted_to_classes_txt(tk_app, tmp_path, monkeypatch):
 
     written = (folder / "classes.txt").read_text(encoding="utf-8").split()
     assert "scratch" in written
+
+
+def _wait(app, seconds=0.25):
+    end = time.perf_counter() + seconds
+    while time.perf_counter() < end:
+        app.root.update()
+        time.sleep(0.01)
+
+
+# ── the dropdown must not be mistaken for "the user left" ──
+
+def test_focus_out_while_dropdown_is_open_keeps_the_editor(tk_app, tmp_path, monkeypatch):
+    """Opening the combo list fires <FocusOut> on the entry (separate toplevel).
+
+    Treating it as abandonment closed the editor before a label could be
+    picked, which is why the first double-click appeared to do nothing.
+    """
+    aw = _box_annotator(tk_app, tmp_path / "imgs", monkeypatch)
+    editor = _open_editor(aw, 0, monkeypatch)
+    monkeypatch.setattr(aw, "_class_dropdown_open", lambda e: True)
+    monkeypatch.setattr(aw, "focus_get", lambda: None)     # focus is elsewhere
+
+    editor.event_generate("<FocusOut>")
+    _wait(tk_app)
+
+    assert aw._class_editor is not None, "the open dropdown killed the editor"
+    assert aw._viewer.boxes[0].label == "0", "the label was committed too early"
+    assert aw._class_dropdown_open(editor) is True
+
+
+def test_focus_out_after_really_leaving_commits(tk_app, tmp_path, monkeypatch):
+    aw = _box_annotator(tk_app, tmp_path / "imgs", monkeypatch)
+    editor = _open_editor(aw, 0, monkeypatch)
+    monkeypatch.setattr(aw, "_class_dropdown_open", lambda e: False)
+    monkeypatch.setattr(aw, "focus_get", lambda: aw._tree)   # clicked elsewhere
+
+    editor.set("crack")
+    editor.event_generate("<FocusOut>")
+    _wait(tk_app)
+
+    assert aw._class_editor is None, "the editor stayed open after leaving"
+    assert aw._viewer.boxes[0].label == "1"
+
+
+def test_focus_out_without_an_owner_returns_focus_to_the_editor(tk_app, tmp_path, monkeypatch):
+    """After the popdown closes, focus may be unowned: restore it, don't commit."""
+    aw = _box_annotator(tk_app, tmp_path / "imgs", monkeypatch)
+    editor = _open_editor(aw, 0, monkeypatch)
+    monkeypatch.setattr(aw, "_class_dropdown_open", lambda e: False)
+    monkeypatch.setattr(aw, "focus_get", lambda: None)
+
+    editor.set("crack")
+    editor.event_generate("<FocusOut>")
+    _wait(tk_app)
+
+    assert aw._class_editor is editor, "the editor closed when focus was unowned"
+    assert aw._viewer.boxes[0].label == "0"
+
+
+def test_focus_out_then_focus_back_keeps_the_editor(tk_app, tmp_path, monkeypatch):
+    aw = _box_annotator(tk_app, tmp_path / "imgs", monkeypatch)
+    editor = _open_editor(aw, 0, monkeypatch)
+    monkeypatch.setattr(aw, "_class_dropdown_open", lambda e: False)
+    monkeypatch.setattr(aw, "focus_get", lambda: editor)   # focus came back
+
+    editor.event_generate("<FocusOut>")
+    _wait(tk_app)
+
+    assert aw._class_editor is editor
+    assert aw._viewer.boxes[0].label == "0"
+
+
+def test_closing_the_editor_cancels_the_pending_focus_check(tk_app, tmp_path, monkeypatch):
+    """No stray 'abandoned' callback may fire after the editor is gone."""
+    aw = _box_annotator(tk_app, tmp_path / "imgs", monkeypatch)
+    editor = _open_editor(aw, 0, monkeypatch)
+    monkeypatch.setattr(aw, "_class_dropdown_open", lambda e: False)
+    monkeypatch.setattr(aw, "focus_get", lambda: None)
+
+    editor.event_generate("<FocusOut>")      # schedules the check
+    aw._close_class_editor()                 # user pressed Esc / list rebuilt
+    _wait(tk_app)
+
+    assert aw._class_editor is None
+    assert aw._viewer.boxes[0].label == "0", "a stale check applied an edit"

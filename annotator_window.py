@@ -473,6 +473,7 @@ class AnnotatorWindow(tk.Toplevel):
         self._class_editor = None
         self._class_edit_index = -1
         self._class_edit_done = True
+        self._class_editor_job = None      # pending "focus really left?" check
 
         self.title(f"{lang.tr('annot_tool')} — YoloToJson")
         self.geometry(settings.annot_window_geometry)
@@ -1253,13 +1254,72 @@ class AnnotatorWindow(tk.Toplevel):
         editor.bind("<KP_Enter>", lambda event: self._finish_class_edit())
         editor.bind("<<ComboboxSelected>>", lambda event: self._finish_class_edit())
         editor.bind("<Escape>", lambda event: self._close_class_editor())
-        editor.bind("<FocusOut>", lambda event: self._finish_class_edit())
-        editor.focus_set()
-        editor.select_range(0, tk.END)
+        editor.bind("<FocusOut>", lambda event: self._on_class_editor_focus_out())
 
         self._class_editor = editor
         self._class_edit_index = index
         self._class_edit_done = False
+
+        # Focus only after the Treeview's own double-click binding has run: it
+        # takes the keyboard focus for itself and would otherwise steal ours
+        # a moment later, leaving the editor looking dead on the first click.
+        editor.after_idle(self._focus_class_editor)
+
+    def _focus_class_editor(self):
+        editor = self._class_editor
+        if editor is None:
+            return
+        try:
+            editor.focus_set()
+            editor.select_range(0, tk.END)
+            editor.icursor(tk.END)
+        except tk.TclError:
+            pass
+
+    def _on_class_editor_focus_out(self):
+        """Focus briefly leaves the combo when its dropdown opens.
+
+        The popdown is a separate toplevel, so opening the list fires
+        <FocusOut> on the combobox. Treating that as "the user moved on"
+        destroyed the editor before a label could be picked — which is why the
+        first double-click seemed to do nothing. Check again a moment later
+        instead, and only commit when the list is closed and focus is really
+        gone.
+        """
+        if self._class_editor is None:
+            return
+        if self._class_editor_job is not None:
+            self.after_cancel(self._class_editor_job)
+        self._class_editor_job = self.after(80, self._finish_if_abandoned)
+
+    def _finish_if_abandoned(self):
+        self._class_editor_job = None
+        editor = self._class_editor
+        if editor is None:
+            return
+        if self._class_dropdown_open(editor):
+            return                      # the user is picking from the list
+        try:
+            focused = self.focus_get()
+        except (KeyError, tk.TclError):
+            focused = None
+        if focused is editor:
+            return                      # focus came back to the entry
+        if focused is None:
+            # The dropdown had the focus and has just closed: hand it back so
+            # the user can keep typing instead of losing the caret.
+            self._focus_class_editor()
+            return
+        self._finish_class_edit()
+
+    @staticmethod
+    def _class_dropdown_open(editor):
+        """True while the combobox popdown list is mapped."""
+        try:
+            popdown = editor.tk.call("ttk::combobox::PopdownWindow", editor)
+            return bool(int(editor.tk.call("winfo", "ismapped", popdown)))
+        except (tk.TclError, ValueError):
+            return False
 
     def _finish_class_edit(self):
         """Apply the typed/picked label: existing class or a brand-new one."""
@@ -1284,7 +1344,13 @@ class AnnotatorWindow(tk.Toplevel):
             self._status_var.set(lang.tr('annot_class_added', name=name))
 
     def _close_class_editor(self):
-        editor = getattr(self, "_class_editor", None)
+        if self._class_editor_job is not None:
+            try:
+                self.after_cancel(self._class_editor_job)
+            except tk.TclError:
+                pass
+            self._class_editor_job = None
+        editor = self._class_editor
         self._class_editor = None
         if editor is not None:
             try:
