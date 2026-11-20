@@ -418,3 +418,119 @@ def test_unwritable_label_folder_does_not_break_browsing(tk_app, tmp_path, monke
 
     assert aw._viewer.current_path.endswith("b.jpg")
     assert not (folder / "a.txt").exists()
+
+
+# ── double-clicking a class cell edits / adds the label ──
+
+class _Click:
+    def __init__(self, x=10, y=10):
+        self.x, self.y = x, y
+
+
+def _box_annotator(app, folder, monkeypatch, classes=("defect", "crack")):
+    """Annotator showing one image with one box, and two class names."""
+    aw = open_annotator(app)
+    make_folder(folder, ["a"], annotated={"a"})     # one box, class id 0
+    open_folder(aw, app, folder, monkeypatch)
+    aw._set_class_names(list(classes))
+    aw._refresh_box_list()
+    return aw
+
+
+def _open_editor(aw, index, monkeypatch):
+    """Open the inline editor with a fixed cell rectangle (no real layout)."""
+    monkeypatch.setattr(aw._tree, "bbox", lambda *a, **k: (1, 2, 90, 20))
+    aw._open_class_editor(index)
+    return aw._class_editor
+
+
+def test_double_click_class_cell_picks_an_existing_class(tk_app, tmp_path, monkeypatch):
+    aw = _box_annotator(tk_app, tmp_path / "imgs", monkeypatch)
+    assert aw._viewer.boxes[0].label == "0"
+
+    editor = _open_editor(aw, 0, monkeypatch)
+    assert editor is not None, "double-click did not open an editor"
+    editor.set("crack")
+    aw._finish_class_edit()
+
+    assert aw._viewer.boxes[0].label == "1"
+    assert aw._tree.set("0", "cls") == "crack"
+    assert aw._class_names == ["defect", "crack"], "no class should be added"
+    assert aw._class_editor is None
+
+
+def test_typing_a_new_class_adds_it_and_assigns_it(tk_app, tmp_path, monkeypatch):
+    aw = _box_annotator(tk_app, tmp_path / "imgs", monkeypatch)
+
+    editor = _open_editor(aw, 0, monkeypatch)
+    editor.set("scratch")
+    aw._finish_class_edit()
+
+    assert aw._class_names == ["defect", "crack", "scratch"]
+    assert aw._viewer.boxes[0].label == "2"
+    assert aw._classes_dirty is True
+    assert "2  scratch" in aw._cmb_class.cget("values")
+    assert "2" in aw._filter_label_keys
+    assert "已新增标签" in aw._status_var.get()
+
+
+def test_class_match_ignores_case(tk_app, tmp_path, monkeypatch):
+    aw = _box_annotator(tk_app, tmp_path / "imgs", monkeypatch)
+
+    editor = _open_editor(aw, 0, monkeypatch)
+    editor.set("CRACK")
+    aw._finish_class_edit()
+
+    assert aw._class_names == ["defect", "crack"], "a duplicate class was added"
+    assert aw._viewer.boxes[0].label == "1"
+
+
+def test_class_edit_can_be_undone(tk_app, tmp_path, monkeypatch):
+    aw = _box_annotator(tk_app, tmp_path / "imgs", monkeypatch)
+
+    editor = _open_editor(aw, 0, monkeypatch)
+    editor.set("crack")
+    aw._finish_class_edit()
+    assert aw._viewer.boxes[0].label == "1"
+
+    aw._viewer.undo()
+    assert aw._viewer.boxes[0].label == "0"
+
+
+def test_escape_cancels_the_class_edit(tk_app, tmp_path, monkeypatch):
+    aw = _box_annotator(tk_app, tmp_path / "imgs", monkeypatch)
+
+    editor = _open_editor(aw, 0, monkeypatch)
+    editor.set("scratch")
+    aw._close_class_editor()
+
+    assert aw._viewer.boxes[0].label == "0"
+    assert aw._class_names == ["defect", "crack"]
+
+
+def test_double_click_only_opens_on_the_class_column(tk_app, tmp_path, monkeypatch):
+    aw = _box_annotator(tk_app, tmp_path / "imgs", monkeypatch)
+    monkeypatch.setattr(aw._tree, "bbox", lambda *a, **k: (1, 2, 90, 20))
+    monkeypatch.setattr(aw._tree, "identify_region", lambda x, y: "cell")
+    monkeypatch.setattr(aw._tree, "identify_row", lambda y: "0")
+
+    monkeypatch.setattr(aw._tree, "identify_column", lambda x: "#3")   # geo
+    aw._on_tree_double_click(_Click())
+    assert aw._class_editor is None, "editor opened outside the class column"
+
+    monkeypatch.setattr(aw._tree, "identify_column", lambda x: "#2")   # class
+    aw._on_tree_double_click(_Click())
+    assert aw._class_editor is not None
+
+
+def test_new_class_is_persisted_to_classes_txt(tk_app, tmp_path, monkeypatch):
+    folder = tmp_path / "imgs"
+    aw = _box_annotator(tk_app, folder, monkeypatch)
+
+    editor = _open_editor(aw, 0, monkeypatch)
+    editor.set("scratch")
+    aw._finish_class_edit()
+    aw._save(silent=True)
+
+    written = (folder / "classes.txt").read_text(encoding="utf-8").split()
+    assert "scratch" in written

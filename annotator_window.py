@@ -128,6 +128,25 @@ class AnnotatorViewer(ImageViewerBase):
         if self.on_class_assigned:
             self.on_class_assigned(cid)
 
+    def set_class_of_box(self, index, cid):
+        """Give one box (by index) a new class, as an undoable edit.
+
+        Used by the box list, where the edited row is not necessarily the
+        one that was last selected on the canvas. Returns True when the box
+        actually changed.
+        """
+        if not (0 <= index < len(self.boxes)):
+            return False
+        box = self.boxes[index]
+        if str(box.label) == str(cid):
+            return False
+        self._begin_gesture()
+        box.label = str(cid)
+        self.selected = index
+        self._commit_gesture()
+        self._notify_selection()
+        return True
+
     # ── Gesture plumbing ──
 
     def _begin_gesture(self):
@@ -450,6 +469,10 @@ class AnnotatorWindow(tk.Toplevel):
         self._filter_label_key = 'all'      # all | class-id string
         self._filter_state_keys = ['all', 'annotated', 'unannotated']
         self._filter_label_keys = ['all']
+        # Inline class editor in the box list (created on double-click)
+        self._class_editor = None
+        self._class_edit_index = -1
+        self._class_edit_done = True
 
         self.title(f"{lang.tr('annot_tool')} — YoloToJson")
         self.geometry(settings.annot_window_geometry)
@@ -569,6 +592,7 @@ class AnnotatorWindow(tk.Toplevel):
         self._tree.column("geo", width=120)
         self._tree.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
         self._tree.bind("<<TreeviewSelect>>", self._on_list_select)
+        self._tree.bind("<Double-1>", self._on_tree_double_click)
         self._bind_text(ttk.Button(self._box_panel, command=self._delete_selected),
                         'annot_delete_box').pack(fill=tk.X, padx=4, pady=(0, 4))
 
@@ -694,6 +718,7 @@ class AnnotatorWindow(tk.Toplevel):
         self._viewer.current_class_id = self._current_class
         # rebuild the label filter, preserving the selection when still valid
         self._fill_label_filter()
+        self._refresh_box_list()     # class ids may resolve to different names
         self._refresh_img_list()
 
     def _fill_label_filter(self):
@@ -1193,7 +1218,116 @@ class AnnotatorWindow(tk.Toplevel):
                 self._viewer.selected = idx
                 self._viewer._render_overlay_only()
 
+    # ── Inline class editing in the box list ──
+
+    CLASS_COLUMN_NUMBER = "#2"       # columns are ("num", "cls", "geo")
+
+    def _on_tree_double_click(self, event):
+        """Double-clicking a class cell turns it into an editable combo box."""
+        if self._tree.identify_region(event.x, event.y) != "cell":
+            return
+        if self._tree.identify_column(event.x) != self.CLASS_COLUMN_NUMBER:
+            return
+        iid = self._tree.identify_row(event.y)
+        if not iid.isdigit():
+            return
+        self._open_class_editor(int(iid))
+
+    def _open_class_editor(self, index):
+        """Place an editable combo over the class cell of row `index`."""
+        if not (0 <= index < len(self._viewer.boxes)):
+            return
+        bbox = self._tree.bbox(str(index), "cls")
+        if not bbox:
+            return
+        self._close_class_editor()
+        x, y, width, height = bbox
+
+        editor = ttk.Combobox(self._tree, values=list(self._class_names),
+                              state="normal")   # editable: type a new label
+        # widen for typing, but never spill outside the list panel
+        room = max(width, self._tree.winfo_width() - x - 6)
+        editor.place(x=x, y=y, width=min(max(width, 180), room), height=height)
+        editor.set(self._class_name_of(self._viewer.boxes[index]))
+        editor.bind("<Return>", lambda event: self._finish_class_edit())
+        editor.bind("<KP_Enter>", lambda event: self._finish_class_edit())
+        editor.bind("<<ComboboxSelected>>", lambda event: self._finish_class_edit())
+        editor.bind("<Escape>", lambda event: self._close_class_editor())
+        editor.bind("<FocusOut>", lambda event: self._finish_class_edit())
+        editor.focus_set()
+        editor.select_range(0, tk.END)
+
+        self._class_editor = editor
+        self._class_edit_index = index
+        self._class_edit_done = False
+
+    def _finish_class_edit(self):
+        """Apply the typed/picked label: existing class or a brand-new one."""
+        if self._class_editor is None or getattr(self, "_class_edit_done", True):
+            return
+        self._class_edit_done = True
+        name = self._class_editor.get().strip()
+        index = self._class_edit_index
+        self._close_class_editor()
+        if not name:
+            return
+
+        cid = self._class_id_for_name(name)
+        added = cid is None
+        if added:
+            cid = self._append_class(name)
+        if self._viewer.set_class_of_box(index, cid):
+            self._on_class_assigned(cid)     # next drawn box uses it too
+        self._refresh_box_list()
+        if added:
+            # after the refresh: _update_status would overwrite it otherwise
+            self._status_var.set(lang.tr('annot_class_added', name=name))
+
+    def _close_class_editor(self):
+        editor = getattr(self, "_class_editor", None)
+        self._class_editor = None
+        if editor is not None:
+            try:
+                editor.destroy()
+            except tk.TclError:
+                pass
+
+    def _class_id_for_name(self, name):
+        """Id of an existing class by name (exact first, then ignoring case)."""
+        for cid, existing in enumerate(self._class_names):
+            if existing == name:
+                return cid
+        lowered = name.lower()
+        for cid, existing in enumerate(self._class_names):
+            if existing.lower() == lowered:
+                return cid
+        return None
+
+    def _class_name_of(self, box):
+        try:
+            cid = int(box.label)
+        except (TypeError, ValueError):
+            return str(box.label)
+        if 0 <= cid < len(self._class_names):
+            return self._class_names[cid]
+        return str(cid)
+
+    def _append_class(self, name):
+        """Add a class at the end of the list; returns its id."""
+        self._class_names.append(name)
+        self._classes_dirty = True       # written to classes.txt on next save
+        self._refresh_class_widgets()
+        return len(self._class_names) - 1
+
+    def _refresh_class_widgets(self):
+        """Update the current-class combo and the label filter after a change."""
+        values = [f"{i}  {n}" for i, n in enumerate(self._class_names)]
+        self._cmb_class.configure(values=values)
+        self._cmb_class.current(min(self._current_class, len(self._class_names) - 1))
+        self._fill_label_filter()
+
     def _refresh_box_list(self):
+        self._close_class_editor()
         self._tree.delete(*self._tree.get_children())
         for i, b in enumerate(self._viewer.boxes):
             try:

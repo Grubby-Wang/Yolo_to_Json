@@ -276,9 +276,10 @@ STRINGS = {
                                     'Ctrl+Shift+A/D find unannotated  ·  Ctrl+S save  ·  Ctrl+Z / Ctrl+Y undo/redo  ·  '
                                     'Delete remove selected box  ·  Esc deselect')},
     'annot_shortcuts_mouse': {'zh': ('鼠标：拖拽 画框  ·  点选/拖动 移动  ·  八点手柄 缩放  ·  右键 改类/删除  ·  '
-                                     '滚轮 缩放  ·  中键拖动 平移  ·  双击 复位'),
+                                     '滚轮 缩放  ·  中键拖动 平移  ·  双击 复位  ·  列表双击类别 改标签'),
                               'en': ('Mouse: drag draw box  ·  click/drag move  ·  8 handles resize  ·  right-click class/delete  ·  '
-                                     'wheel zoom  ·  middle-drag pan  ·  double-click fit')},
+                                     'wheel zoom  ·  middle-drag pan  ·  double-click fit  ·  double-click a class cell to change label')},
+    'annot_class_added': {'zh': '已新增标签: {name}', 'en': 'Added label: {name}'},
     'annot_box_list':   {'zh': '标注列表', 'en': 'Box List'},
     'annot_col_geo':    {'zh': '归一化坐标', 'en': 'Normalized'},
     'annot_change_class': {'zh': '改类别', 'en': 'Change class'},
