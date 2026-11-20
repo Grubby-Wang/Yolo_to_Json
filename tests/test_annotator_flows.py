@@ -342,3 +342,79 @@ def test_shortcut_line_shows_every_binding(tk_app, tmp_path, monkeypatch):
     assert "Mouse:" in aw._lbl_shortcuts_mouse["text"]
     for token in ("wheel", "middle-drag", "double-click"):
         assert token in aw._lbl_shortcuts_mouse["text"]
+
+
+# ── browsing an unannotated image creates its (empty) label file ──
+
+def test_browsing_creates_an_empty_label_file(tk_app, tmp_path, monkeypatch):
+    aw = open_annotator(tk_app)
+    folder = tmp_path / "imgs"
+    make_folder(folder, ["a", "b"])            # neither image has a label file
+    open_folder(aw, tk_app, folder, monkeypatch)   # opens (browses) a.jpg
+
+    first = folder / "a.txt"
+    assert first.exists(), "browsing did not create the label file"
+    assert first.read_text(encoding="utf-8") == "", "the label file is not empty"
+    # it still counts as unannotated: no ✓ mark, filter unchanged
+    assert aw._img_tree.set(str(folder / "a.jpg"), "chk") == ""
+    maybe = folder / "b.txt"
+    assert not maybe.exists(), "a label was created for an image never shown"
+
+
+def test_navigating_creates_the_label_of_each_browsed_image(tk_app, tmp_path, monkeypatch):
+    aw = open_annotator(tk_app)
+    folder = tmp_path / "imgs"
+    make_folder(folder, ["a", "b", "c"])
+    open_folder(aw, tk_app, folder, monkeypatch)
+
+    assert (folder / "a.txt").exists()
+    aw._nav_next()
+    tk_app.root.update()
+    assert (folder / "b.txt").exists()
+    assert not (folder / "c.txt").exists(), "a label was created without browsing"
+    aw._nav_next()
+    tk_app.root.update()
+    assert (folder / "c.txt").exists()
+
+
+def test_browsing_leaves_annotated_labels_untouched(tk_app, tmp_path, monkeypatch):
+    aw = open_annotator(tk_app)
+    folder = tmp_path / "imgs"
+    make_folder(folder, ["a"], annotated={"a"})
+    label = folder / "a.txt"
+    before = label.read_text(encoding="utf-8")
+
+    open_folder(aw, tk_app, folder, monkeypatch)
+
+    assert label.read_text(encoding="utf-8") == before
+    assert aw._img_tree.set(str(label.with_suffix(".jpg")), "chk") == "✓"
+
+
+def test_browsing_leaves_an_existing_empty_label_alone(tk_app, tmp_path, monkeypatch):
+    """A present-but-empty file may be hand-made: never rewrite it."""
+    aw = open_annotator(tk_app)
+    folder = tmp_path / "imgs"
+    make_folder(folder, ["a"])
+    label = folder / "a.txt"
+    label.write_text("\n\n", encoding="utf-8")
+
+    open_folder(aw, tk_app, folder, monkeypatch)
+
+    assert label.read_text(encoding="utf-8") == "\n\n"
+
+
+def test_unwritable_label_folder_does_not_break_browsing(tk_app, tmp_path, monkeypatch):
+    import annotator_window
+
+    aw = open_annotator(tk_app)
+    folder = tmp_path / "imgs"
+    make_folder(folder, ["a", "b"])
+    monkeypatch.setattr(annotator_window, "write_yolo_txt",
+                        lambda *a, **k: False)      # read-only folder
+
+    open_folder(aw, tk_app, folder, monkeypatch)
+    aw._nav_next()                                  # must not raise
+    tk_app.root.update()
+
+    assert aw._viewer.current_path.endswith("b.jpg")
+    assert not (folder / "a.txt").exists()

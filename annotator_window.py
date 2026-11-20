@@ -1144,12 +1144,28 @@ class AnnotatorWindow(tk.Toplevel):
         self._spin_goto.configure(to=max(1, total))
         self._spin_goto.set(str(index + 1))
         boxes = parse_yolo_txt(label_path_for(path))
+        if not boxes:
+            self._ensure_empty_label(path)
         self._annot_cache[path] = boxes  # keep the shared state cache fresh
         self._viewer.set_boxes(boxes)
         self._dirty = False
         self._refresh_box_list()
         self._sync_img_list_selection()  # navigation must not rebuild the list
         self._update_status()
+
+    def _ensure_empty_label(self, path):
+        """Create an empty .txt for a browsed image that has no label file.
+
+        Browsing counts as reviewing the image, so an image without
+        annotations gets its (empty) label file right away instead of
+        requiring a manual save. Only a *missing* file is created: an
+        existing label file — annotated or empty — is never touched, and a
+        read-only folder simply leaves it missing.
+        """
+        label_path = label_path_for(path)
+        if os.path.exists(label_path):
+            return False
+        return write_yolo_txt(label_path, [])
 
     # ── Box edits / list sync ──
 
