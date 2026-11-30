@@ -10,7 +10,7 @@
 | 1 | P0-1 / P0-2 / P0-3 + P1-1 测试骨架（另发现并修复 P0-4） | ✅ 已完成 |
 | 2 | P2-1 位图缓存 + overlay 分层重绘；P2-2 列表增量刷新 + 后台扫描；另修 4 处交互缺陷（P2-4…P2-7） | ✅ 已完成 |
 | 3 | P1-2/3/4/6/7 小重构 + P1-8 + P3 清理 | ✅ 已完成（详见文末「阶段 3 实施记录」） |
-| 4 | 新功能 | 🔄 进行中：空标注自动落盘（v1.3.5.0）、标注列表双击改/加标签（v1.3.6.0，v1.3.6.1 修复下拉失焦） |
+| 4 | 新功能 | 🔄 进行中：空标注自动落盘（v1.3.5.0）、标注列表双击改/加标签（v1.3.6.0，v1.3.6.1 修复下拉失焦）、统计总览（v1.3.7.0） |
 
 `python -m pytest` 推进情况：阶段 1 后 53 通过 / 1 跳过 → 阶段 2 后 **69 通过** → 阶段 3 后 **81 通过** → 空标注落盘后 **86 通过** → 双击改标签后 **93 通过**。
 
@@ -246,3 +246,16 @@
 - `class_manager.ClassManagerFrame.__init__`（46 行）尚未拆分，但它同时承担控件创建与配置读取，拆分收益较小。
 - P2-3：`config.ini` 每次设置变更仍整文件重写（本地盘无感，网络盘可考虑去抖）。
 - `annotator_window` 与 `cropper_window` 的 `_open_folder` 主体仍各自实现（业务差异大于共性）。
+
+## 七、阶段 4 实施记录（新功能）
+
+| 版本 | 功能 | 实现要点 | 用例 |
+|---|---|---|---|
+| v1.3.5.0 | 浏览即生成空标注文件 | `_on_image_changed` → `_ensure_empty_label()`：仅当同名 `.txt` 不存在时写 0 字节文件；已存在的（含手工空文件）不动，只读目录静默失败 | `test_browsing_creates_an_empty_label_file` 等 5 条 |
+| v1.3.6.0 | 标注列表双击类别 → 就地改/加标签 | `_open_class_editor()` 在类别单元格上 `place` 一个 Combobox；输入新名走 `_append_class()`，`set_class_of_box()` 可撤销；`_set_class_names` 补 `_refresh_box_list()` | `test_double_click_class_cell_*` 等 7 条 |
+| v1.3.6.1 | 修复下拉首次打开即失焦 | popdown 是独立 toplevel，combobox 收 `<FocusOut>`；改为 `after(80, _finish_if_abandoned)`，先判 `ttk::combobox::PopdownWindow` 是否可见，无主焦点还给输入框 | `test_focus_out_*` 5 条 |
+| v1.3.7.0 | 统计总览（逐标签 + 合计） | 纯函数 `yolo_annotation.summarize_boxes()`（类别序 + 越界 id 追加 + 7 种形状列 + `all`）；`_show_stats()` 在扫描未完成时 `after` 轮询等待，当前图未保存修改计入；`AnnotationStatsDialog(ModalDialog)` 渲染表格 | `test_stats.py` 15 条 |
+
+统计列固定为 LabelMe 的 7 类形状（polygon / rectangle / rotation / point / line / circle / linestrip）：
+当前工具只产生矩形，其余列为 0，属于给将来分割/关键点标注预留的展示位（`summarize_boxes` 已按
+`box.shape` 分列，接新形状时只需给 `Region` 补该字段）。

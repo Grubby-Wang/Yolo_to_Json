@@ -1,4 +1,4 @@
-# 项目结构说明（YoloToJson v1.3.6.1）
+# 项目结构说明（YoloToJson v1.3.7.0）
 
 > 本文由接管时的实测结果整理，不是对 README 的复述。行号对应 `master_cr`，随阶段 1/2 的改动更新。
 > 校验方式见文末「验证基线」。
@@ -11,14 +11,14 @@ tkinter 桌面工具，把 YOLO 检测标注（`class_id cx cy w h`，归一化�
 
 | 项 | 实际值（已实测） |
 |---|---|
-| 版本 | `1.3.6.1`，`main.py` 的 `VERSION` 为唯一代码源 |
+| 版本 | `1.3.7.0`，`main.py` 的 `VERSION` 为唯一代码源 |
 | Python | 3.14.4（`C:\Python314\python.exe`） |
 | Pillow | 12.2.0 |
 | PyInstaller | 6.20.0 |
 | GUI | tkinter + ttk（`clam` 主题） |
 | 分支 | `master_cr`（与 `origin/master_cr` 同步），另有 `main` |
-| 代码量 | 14 个模块，共 4760 行；测试 7 个文件 1169 行 |
-| 自动化测试 | 98 个用例（`tests/`，pytest），见 README「运行测试」 |
+| 代码量 | 14 个模块，共 4361 行；测试 8 个文件 1213 行 |
+| 自动化测试 | 113 个用例（`tests/`，pytest），见 README「运行测试」 |
 
 ## 2. 目录结构
 
@@ -33,14 +33,14 @@ Yolo_to_json/
 ├── viewer_base.py          352 行  图像浏览基类（位图缓存/缩放/导航/坐标换算）
 ├── cropper_window.py       602 行  裁切工具窗口
 ├── image_cropper.py        158 行  裁切核心逻辑 + Region 归一化矩形
-├── annotator_window.py    1282 行  标注工具窗口（框编辑/撤销/列表/筛选/删除/后台扫描）
-├── yolo_annotation.py      114 行  YOLO txt 读写 + classes.txt
+├── annotator_window.py    1416 行  标注工具窗口（框编辑/撤销/列表/筛选/删除/后台扫描/统计总览）
+├── yolo_annotation.py      139 行  YOLO txt 读写 + classes.txt + 统计汇总（summarize_boxes）
 ├── ui_theme.py              50 行  颜色/字体/调色板常量（全项目唯一来源）
 ├── ui_kit.py                83 行  模态对话框基类 + 焦点恢复 + 回调队列排空
 ├── constants.py             16 行  图像扩展名等共享常量
-├── tests/                 1169 行  pytest：核心逻辑 / 配置 / i18n / GUI / 标注器交互 / 结构约束
+├── tests/                 1213 行  pytest：核心逻辑 / 配置 / i18n / GUI / 标注器交互 / 结构约束 / 统计
 ├── build.spec                     PyInstaller 配置（hiddenimports 手写清单）
-├── version_info.txt               Windows 版本资源（1.3.6.1）
+├── version_info.txt               Windows 版本资源（1.3.7.0）
 ├── requirements.txt               Pillow, pyinstaller
 ├── requirements-dev.txt           测试依赖（-r requirements.txt + pytest）
 ├── pytest.ini                     testpaths = tests
@@ -129,6 +129,11 @@ _open_folder
 标注列表双击类别格 → _open_class_editor()
   → 就地 Combobox：选已有名 = 改类（可撤销）；输入新名 = _append_class() 追加类
   → 新类随 classes.txt 在下次保存时落盘，并在标签筛选里出现
+统计总览 → _show_stats()
+  → 扫描未结束则 after 轮询等待（_open_stats_when_scanned），避免半个文件夹的数字
+  → 汇总 _annot_cache（当前图未保存的修改用 viewer.get_boxes() 覆盖）
+  → yolo_annotation.summarize_boxes(class_names, boxes) → (rows, total)
+  → AnnotationStatsDialog（ModalDialog）：逐标签一行 + Total 行，形状列固定 7 种
 画框/移动/缩放 → AnnotatorViewer.on_draw_* → Region 列表
   → _render_overlay_only()          只重画 overlay，位图走缓存
   → _begin/_commit_gesture 维护每图独立撤销栈
@@ -170,7 +175,7 @@ _open_folder
 
 ## 7. 构建与版本号
 
-版本号需同步 **3 处**（当前一致，均为 1.3.6.1）：`main.py:31` 的 `VERSION`、
+版本号需同步 **3 处**（当前一致，均为 1.3.7.0）：`main.py:31` 的 `VERSION`、
 `version_info.txt` 的 `filevers/prodvers/FileVersion/ProductVersion`、`README.md` 标题与正文。
 
 `build.spec` 用 `hiddenimports` **手写**列出 12 个模块——新增模块若忘记登记，打包后才会在运行时 ImportError。
@@ -191,10 +196,10 @@ _open_folder
 
 在本机实测通过的项目，可作为后续改动的回归基线：
 
-1. `python -m pytest`（`tests/`）→ 98 个用例，桌面会话下全通过；无显示环境时 GUI 用例自动跳过。
+1. `python -m pytest`（`tests/`）→ 113 个用例，桌面会话下全通过；无显示环境时 GUI 用例自动跳过。
 2. `python -m compileall` 全部 14 模块 → 无语法错误。
 3. 隐藏窗口构造真实 GUI：主窗口 / 裁切窗口 / 标注窗口全部创建成功并能干净销毁
-   （标题分别为 `YoloToJson — … v1.3.6.1`、`图像裁切工具 — YoloToJson`、`YOLO 标注工具 — YoloToJson`）。
+   （标题分别为 `YoloToJson — … v1.3.7.0`、`图像裁切工具 — YoloToJson`、`YOLO 标注工具 — YoloToJson`）。
 4. 转换链路端到端：640×480 图 + 2 行 txt → JSON 两框，坐标 `[[224,144],[416,144],[416,336],[224,336]]` 正确。
 5. 标注读写往返：`parse_yolo_txt → write_yolo_txt` 数值一致（仅格式化位数差异）。
 6. 裁切链路：归一化 `(0.1,0.1,0.5,0.5)` → 320×240 输出正确。
@@ -203,11 +208,15 @@ _open_folder
 7. 疑似「PIL 占用图像文件导致 Shift+D 删除失败」**已排除**：jpg/png/bmp/tif 在图像对象存活时 `shutil.move` 均成功，不存在文件锁。
 8. 旧版 GBK `config.ini` 不再导致启动崩溃：临时目录实测可正常启动、取值正确并自动迁移为 UTF-8。
 
-## 10. 已知结构问题（详见 `docs/OPTIMIZATION_BACKLOG.md`）
+## 10. 结构债状态（详见 `docs/OPTIMIZATION_BACKLOG.md`）
 
-- 图像扩展名清单在 3 处各自硬编码（`yolo_to_json:16`、`viewer_base:82`、`image_cropper:149`）。
-- 菜单构建代码两份（`main:523` `_setup_menu` 与 `main:563` `_apply_language`）。
-- 模态对话框样板在 5 处重复（`transient`/`grab_set`/`resizable`）。
-- `annotator_window._build_ui` 115 行、`main._finish_conversion` 60 行，UI 与逻辑混杂。
-- 拖动框时每帧重建整张显示位图 —— 已在阶段 2 改为位图缓存 + overlay-only 重绘
-  （12 MP 实测 57.7 → 1.0 ms/帧）。
+阶段 1–3 已关闭的项目：扩展名 3 处硬编码、菜单两份、模态对话框样板 5 处、巨型方法、
+键位双绑、重复小工具、`remove_path` 精确匹配、颜色字面量 —— 均已收敛到唯一来源
+（见 §3「只允许一处」表），由 `tests/test_refactor.py` 约束。
+
+仍未做（不影响使用）：
+
+- `class_manager.ClassManagerFrame.__init__`（46 行）未拆，拆分收益小。
+- 每次设置变更仍整文件重写 `config.ini`（本地盘无感）。
+- 两个窗口的 `_open_folder` 主体各自实现（业务差异大于共性）。
+- 统计总览的 7 个形状列中除 `rectangle` 外恒为 0 —— 属于为将来分割/关键点标注预留的展示位。

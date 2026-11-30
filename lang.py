@@ -244,6 +244,7 @@ STRINGS = {
     'crop_confirm_btn_save':   {'zh': '保存', 'en': 'Save'},
     'crop_confirm_btn_other':  {'zh': '更改文件夹...', 'en': 'Change Folder...'},
     'crop_confirm_btn_cancel': {'zh': '取消', 'en': 'Cancel'},
+    'btn_close':        {'zh': '关闭', 'en': 'Close'},
     'crop_no_rect':     {'zh': '请先在图像上拖拽绘制裁切框。', 'en': 'Draw a crop rectangle on the image first.'},
     'crop_no_image':    {'zh': '请先打开图像。', 'en': 'Open an image first.'},
     'crop_select_title': {'zh': '选择要应用的图像', 'en': 'Select Images to Apply'},
@@ -267,6 +268,8 @@ STRINGS = {
     'annot_redo':       {'zh': '重做', 'en': 'Redo'},
     'annot_save':       {'zh': '保存 (Ctrl+S)', 'en': 'Save (Ctrl+S)'},
     'annot_copy_prev':  {'zh': '复制上一张标注', 'en': 'Copy Prev Labels'},
+    'annot_stats':      {'zh': '统计总览', 'en': 'Statistics'},
+    'annot_stats_empty': {'zh': '请先打开图像文件夹。', 'en': 'Open an image folder first.'},
     'annot_current_class': {'zh': '当前类别:', 'en': 'Current class:'},
     'annot_edit_classes': {'zh': '编辑类别...', 'en': 'Edit Classes...'},
     'annot_shortcuts_keys': {'zh': ('键盘：0-9 切换/改类别  ·  A/D、←/→ 上一张/下一张  ·  Shift+D 删除图像  ·  '

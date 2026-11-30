@@ -18,10 +18,10 @@ from tkinter import ttk, filedialog, messagebox
 import lang
 from viewer_base import ImageViewerBase
 from ui_theme import (BOX_PALETTE, BG_MAIN, FG_ACCENT, FG_SUCCESS, FG_WARN,
-                      FG_ERROR, FG_HINT, FG_DIM, DRAG_COLOR)
+                      FG_ERROR, FG_HINT, FG_DIM, DRAG_COLOR, FONT_TITLE)
 from yolo_annotation import (parse_yolo_txt, write_yolo_txt,
                              load_classes_txt, save_classes_txt,
-                             label_path_for)
+                             label_path_for, summarize_boxes, SHAPE_TYPES)
 from class_manager import ClassManagerFrame
 from image_cropper import Region
 from ui_kit import ModalDialog, focus_window
@@ -449,6 +449,56 @@ class DeleteConfirmDialog(ModalDialog):
         self._finish((yes, self._remember.get()))
 
 
+class AnnotationStatsDialog(ModalDialog):
+    """Read-only table: one row per label, one column per shape type.
+
+    Mirrors the LabelMe "statistics overview": per-label counts and a Total
+    row. Shape names stay in English because they are format vocabulary.
+    """
+
+    HEADINGS = ("Label",) + SHAPE_TYPES + ("Total",)
+    TOTAL_ROW_LABEL = "Total"
+
+    def __init__(self, parent, rows, total):
+        super().__init__(parent, lang.tr('annot_stats'))
+        self.resizable(True, True)
+
+        columns = ("label",) + SHAPE_TYPES + ("all",)
+        body = ttk.Frame(self)
+        body.pack(fill=tk.BOTH, expand=True, padx=10, pady=(10, 4))
+        self._tree = ttk.Treeview(body, columns=columns, show="headings",
+                                  height=max(3, min(24, len(rows) + 1)))
+        for col, heading in zip(columns, self.HEADINGS):
+            self._tree.heading(col, text=heading)
+            if col == "label":
+                self._tree.column(col, width=170, minwidth=110, anchor=tk.W,
+                                  stretch=True)
+            elif col == "all":
+                self._tree.column(col, width=70, minwidth=60, anchor=tk.CENTER,
+                                  stretch=False)
+            else:
+                self._tree.column(col, width=88, minwidth=70, anchor=tk.CENTER,
+                                  stretch=False)
+        for name, counts in rows:
+            self._tree.insert("", tk.END, values=(
+                (name,) + tuple(counts[shape] for shape in SHAPE_TYPES)
+                + (sum(counts[shape] for shape in SHAPE_TYPES),)))
+        self._tree.insert("", tk.END, tags=("total",), values=(
+            (self.TOTAL_ROW_LABEL,)
+            + tuple(total[shape] for shape in SHAPE_TYPES) + (total['all'],)))
+        self._tree.tag_configure("total", font=FONT_TITLE)
+
+        scroll = ttk.Scrollbar(body, orient=tk.VERTICAL, command=self._tree.yview)
+        self._tree.configure(yscrollcommand=scroll.set)
+        self._tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        scroll.pack(side=tk.RIGHT, fill=tk.Y)
+
+        btns = ttk.Frame(self, padding=(10, 4, 10, 10))
+        btns.pack(fill=tk.X)
+        ttk.Button(btns, text=lang.tr('btn_close'),
+                   command=self._cancel).pack(side=tk.RIGHT)
+
+
 class AnnotatorWindow(tk.Toplevel):
     def __init__(self, parent, settings):
         super().__init__(parent)
@@ -474,6 +524,8 @@ class AnnotatorWindow(tk.Toplevel):
         self._class_edit_index = -1
         self._class_edit_done = True
         self._class_editor_job = None      # pending "focus really left?" check
+        self._stats_pending = False        # waiting for the scan, then open stats
+        self._stats_job = None             # id of the pending "wait for scan" tick
 
         self.title(f"{lang.tr('annot_tool')} — YoloToJson")
         self.geometry(settings.annot_window_geometry)
@@ -522,6 +574,9 @@ class AnnotatorWindow(tk.Toplevel):
         self._btn_redo.pack(side=tk.LEFT, padx=2)
         self._bind_text(ttk.Button(bar1, command=self._copy_prev),
                         'annot_copy_prev').pack(side=tk.LEFT, padx=2)
+        self._stats_btn = self._bind_text(
+            ttk.Button(bar1, command=self._show_stats), 'annot_stats')
+        self._stats_btn.pack(side=tk.LEFT, padx=2)
 
         self._auto_save_var = tk.BooleanVar(value=self._settings.annot_auto_save)
         self._bind_text(
@@ -1433,6 +1488,47 @@ class AnnotatorWindow(tk.Toplevel):
         self._dirty = True
         self._refresh_box_list()
         self._update_status()
+
+    def _show_stats(self):
+        """Count every label of the open folder and show the overview table.
+
+        The numbers come from the scan cache, so they must not be computed
+        while the background scan is still running: wait for it instead of
+        showing half a folder. Unsaved edits of the current image count too.
+        """
+        if not self._viewer.count:
+            self._status_var.set(lang.tr('annot_stats_empty'))
+            return
+        if self._scanning:
+            if not self._stats_pending:
+                self._stats_pending = True
+                self._stats_job = self.after(120, self._open_stats_when_scanned)
+            else:
+                self._status_var.set(lang.tr('annot_scanning',
+                                             done=self._scan_done,
+                                             total=self._scan_total))
+            return
+        self._stats_pending = False
+        current = self._viewer.current_path
+        boxes = []
+        for path in self._viewer.files:
+            if self._dirty and path == current:
+                boxes.extend(self._viewer.get_boxes())
+            else:
+                boxes.extend(self._annot_cache.get(path, ()))
+        rows, total = summarize_boxes(self._class_names, boxes)
+        AnnotationStatsDialog(self, rows, total).show()
+        self._update_status()
+
+    def _open_stats_when_scanned(self):
+        if not self.winfo_exists():
+            return
+        self._stats_job = None
+        if self._scanning:
+            self._stats_job = self.after(120, self._open_stats_when_scanned)
+            return
+        self._stats_pending = False
+        self._show_stats()
 
     # ── Save / status ──
 

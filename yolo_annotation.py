@@ -112,3 +112,56 @@ def region_summary(region, class_names):
     name = class_names[cid] if 0 <= cid < len(class_names) else \
         lang.tr('class_default_name', n=cid)
     return cid, name, (region.x + region.w / 2), (region.y + region.h / 2), region.w, region.h
+
+
+# ── Statistics ──
+
+# The shape vocabulary of the LabelMe summary table. This tool only draws
+# rectangles today, so the other columns stay at zero, but keeping the full
+# set makes the table identical to the reference overview.
+SHAPE_TYPES = ("polygon", "rectangle", "rotation", "point", "line", "circle",
+               "linestrip")
+
+
+def summarize_boxes(class_names, boxes):
+    """Count boxes per label and shape type.
+
+    Every class of ``class_names`` gets a row, even when it has no box, so a
+    configured-but-unused class is visible at a glance. Labels that do not fit
+    the class list are appended under their default name. Boxes only need a
+    ``label`` attribute; the shape defaults to 'rectangle' and can be supplied
+    as ``box.shape`` once other shapes exist.
+
+    Returns ``(rows, total)``: rows is ``[(label, {shape: count}), ...]`` in
+    class order, total maps every shape plus ``'all'`` to its count.
+    """
+    counts = {}
+    order = []
+
+    def row_for(name):
+        row = counts.get(name)
+        if row is None:
+            row = counts[name] = dict.fromkeys(SHAPE_TYPES, 0)
+            order.append(name)
+        return row
+
+    for name in class_names:
+        row_for(name)
+
+    for box in boxes:
+        try:
+            cid = int(str(box.label))
+        except (TypeError, ValueError):
+            name = str(box.label)
+        else:
+            name = class_names[cid] if 0 <= cid < len(class_names) else \
+                lang.tr('class_default_name', n=cid)
+        shape = getattr(box, 'shape', 'rectangle')
+        row_for(name)[shape if shape in SHAPE_TYPES else 'rectangle'] += 1
+
+    total = dict.fromkeys(SHAPE_TYPES, 0)
+    for name in order:
+        for shape in SHAPE_TYPES:
+            total[shape] += counts[name][shape]
+    total['all'] = sum(total[shape] for shape in SHAPE_TYPES)
+    return [(name, counts[name]) for name in order], total

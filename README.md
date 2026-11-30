@@ -1,4 +1,4 @@
-# YoloToJson v1.3.6.1
+# YoloToJson v1.3.7.0
 
 YOLO 标注格式转 LabelMe JSON 格式的桌面工具，提供图形化交互界面，支持单文件与批量转换，默认中文界面，可切换英文。
 
@@ -13,7 +13,7 @@ YOLO 标注格式转 LabelMe JSON 格式的桌面工具，提供图形化交互�
 | 打开输出目录 | 转换完成后一键在资源管理器中打开 JSON 输出文件夹 |
 | 取消转换 | 批量转换过程中可随时中止（逐文件检查取消标志，立即停止并保留已完成的结果） |
 | 中英切换 | 菜单栏 语言 → 中文 / English，实时切换界面语言 |
-| 版本信息 | 窗口标题栏、关于对话框、.exe 文件属性中显示 `1.3.6.1` |
+| 版本信息 | 窗口标题栏、关于对话框、.exe 文件属性中显示 `1.3.7.0` |
 | 设置持久化 | 上次使用的路径、类别名称、窗口大小等自动保存为 `config.ini`（exe 模式保存在 exe 同目录） |
 | 图像裁切工具 | 菜单 工具 → 图像裁切工具：浏览图像、拖拽矩形裁切、批量应用（详见下文） |
 | YOLO 标注工具 | 菜单 工具 → YOLO 标注工具：画框/改框/删框、类别管理、逐图保存 YOLO txt（详见下文） |
@@ -47,6 +47,9 @@ YOLO 标注格式转 LabelMe JSON 格式的桌面工具，提供图形化交互�
 - **自动保存**：默认开启——切换图像时自动保存修改；关闭后切换时会询问（保存/放弃/取消）
 - **撤销/重做**：`Ctrl+Z` / `Ctrl+Y`，每图独立快照栈（上限 100 步），覆盖绘制/移动/缩放/删除/改类
 - **复制上一张标注**：把上一张图的框按归一化坐标复制到当前图（适用于相似帧）
+- **统计总览**：工具栏「统计总览」按标签汇总整个文件夹的标注框数量，逐标签一行 + 合计行（列：polygon / rectangle / rotation / point / line / circle / linestrip / Total，与 LabelMe 的统计表一致；当前工具只产生矩形，故其余列为 0）；当前图未保存的修改也计入；标注仍在后台扫描时会等扫描结束再统计，不会给出半个文件夹的数字
+
+  ![统计总览](docs/images/annotator-stats.png)
 - **标注列表**：右侧面板上部实时列出所有框（序号/类别/坐标），与画布双向联动选中；**双击某一行的类别单元格**会就地弹出可编辑下拉框——可从已有标签里选，也可以直接输入新标签名（回车确认，Esc 取消）：选已有标签即改类，输入新名字会用该名字新建一个类别并立即套用到该框，随后随 `classes.txt` 一起落盘（可 `Ctrl+Z` 撤销）
 
   ![双击类别单元格改标签](docs/images/annotator-class-edit.png)
@@ -70,7 +73,7 @@ YOLO 标注格式转 LabelMe JSON 格式的桌面工具，提供图形化交互�
 
 直接双击 `dist/YoloToJson.exe` 启动。
 
-右键 `.exe` → 属性 → 详细信息，可查看版本号 `1.3.6.1`。
+右键 `.exe` → 属性 → 详细信息，可查看版本号 `1.3.7.0`。
 
 ### 方式二：Python 源码运行
 
@@ -175,7 +178,7 @@ Yolo_to_json/
 ├── yolo_annotation.py      # YOLO 标注核心逻辑 (txt 解析/写入, classes.txt)
 ├── annotator_window.py     # YOLO 标注窗口 (完整框编辑 / 撤销 / 自动保存)
 ├── build.spec              # PyInstaller 打包配置 (含版本信息)
-├── version_info.txt        # Windows VSVersionInfo (1.3.6.1)
+├── version_info.txt        # Windows VSVersionInfo (1.3.7.0)
 ├── requirements.txt        # Python 依赖 (Pillow, pyinstaller)
 ├── requirements-dev.txt    # 测试依赖 (-r requirements.txt + pytest)
 ├── pytest.ini              # pytest 配置 (testpaths=tests)
@@ -184,7 +187,10 @@ Yolo_to_json/
 │   ├── test_core.py        # 转换/裁切/标注读写
 │   ├── test_settings.py    # config.ini 编码兼容与默认值
 │   ├── test_i18n.py        # 中英文案完整性与占位符一致性
-│   └── test_gui.py         # 三窗口构造、语言切换、转换收尾
+│   ├── test_gui.py         # 三窗口构造、语言切换、转换收尾
+│   ├── test_refactor.py    # 结构约束 (扩展名/菜单/快捷键/对话框基类)
+│   ├── test_annotator_flows.py  # 标注器交互回归 (导航/删除/扫描/编辑)
+│   └── test_stats.py       # 统计总览 (逐标签计数/表格/等待扫描)
 ├── icon/                   # 打包资源 (main_label.ico / main_label.png)
 ├── docs/                   # 项目文档
 │   ├── STRUCTURE.md        # 项目结构、数据流、编码约定
@@ -203,7 +209,7 @@ Yolo_to_json/
 ```bash
 pip install Pillow pyinstaller
 python -m PyInstaller build.spec --noconfirm
-# 输出: dist/YoloToJson.exe (含版本信息 1.3.6.1)
+# 输出: dist/YoloToJson.exe (含版本信息 1.3.7.0)
 ```
 
 ## 调试
@@ -227,6 +233,9 @@ python -m pytest
 | `tests/test_settings.py` | `config.ini` 读写、GBK/UTF-8-BOM 旧文件迁移、冲突策略归一化 |
 | `tests/test_i18n.py` | 每条文案中英齐全、占位符一致、`lang.tr` 对缺键/缺参数不抛异常 |
 | `tests/test_gui.py` | 三个窗口可构造、语言切换就地刷新、转换收尾流程、空目录不崩溃 |
+| `tests/test_refactor.py` | 结构约束：扩展名唯一来源、菜单不重复、快捷键双绑、对话框继承 `ModalDialog` |
+| `tests/test_annotator_flows.py` | 标注器交互：导航止于首末、筛选下删除、扫描缓存、位图缓存、空标注落盘、双击改标签 |
+| `tests/test_stats.py` | 统计总览：逐标签/形状计数、合计行、表格渲染、扫描未完成时等待 |
 
 GUI 测试会创建真实窗口并立即隐藏，需要桌面会话；无显示环境时会自动跳过。测试数据写入 `.pytest_work/`，运行结束自动清理。
 

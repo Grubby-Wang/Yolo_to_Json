@@ -29,7 +29,7 @@ from ui_theme import (BG_MAIN, BG_PANEL, BG_INPUT, BG_BUTTON, BG_LOG, FG_PRIMARY
 import lang
 
 
-VERSION = "1.3.6.1"
+VERSION = "1.3.7.0"
 
 
 def _resource_path(rel):
