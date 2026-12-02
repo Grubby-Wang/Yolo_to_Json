@@ -33,3 +33,4 @@ Thumbs.db
 
 # ZCode session artifacts
 .zcode/
+*.baiduyun.uploading.cfg
